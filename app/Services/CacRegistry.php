@@ -15,12 +15,12 @@ use Throwable;
  * search (the endpoint behind icrp.cac.gov.ng/public-search). Each search is stored with its
  * time and the full response, so the FMDQ reviewer sees what CAC said and can fetch it again.
  *
- * The institution passes if CAC knows its RC number OR its name: the search is by RC number
- * first and, if CAC has no company with that number, by name.
+ * The search is by RC number first and, if CAC has no company with that number, by name.
+ * Whether a result other than "verified" stops the onboarding request is set by CAC_ENFORCE.
  *
  * Results: verified (RC and name match), name_mismatch (RC found under another name),
- * rc_mismatch (name found under another RC number), not_found (neither found: blocks
- * onboarding), unavailable (CAC could not be reached).
+ * rc_mismatch (name found under another RC number), not_found (neither found),
+ * unavailable (CAC could not be reached).
  */
 class CacRegistry
 {
@@ -129,17 +129,39 @@ class CacRegistry
         return null;
     }
 
+    /** Whether a request must be confirmed by CAC before it can be submitted (CAC_ENFORCE). */
+    public function enforced(): bool
+    {
+        return (bool) config('services.cac.enforce', true);
+    }
+
     /**
-     * Onboarding: refuse only when CAC knows neither the RC number nor the name. A match on one
-     * of them goes through, flagged for the reviewer; so does a request when CAC is unreachable.
+     * Onboarding, when the check is enforced: the request goes through only if CAC confirms both
+     * the RC number and the name. When it is not enforced nothing is refused; the search is
+     * still stored, so the reviewer sees what CAC said.
      */
     public function assertValid(array $check): void
     {
-        if ($check['result'] === CacLookup::NOT_FOUND) {
-            throw ValidationException::withMessages([
-                'registration_number' => 'Neither this RC number nor the institution name was found on the CAC register. Check them against your Certificate of Incorporation.',
-            ]);
+        if (! $this->enforced() || $check['result'] === CacLookup::VERIFIED) {
+            return;
         }
+
+        $registered = trim((string) ($check['company']['approvedName'] ?? ''));
+        switch ($check['result']) {
+            case CacLookup::NOT_FOUND:
+                $errors = ['registration_number' => 'Neither this RC number nor the institution name was found on the CAC register. Check them against your Certificate of Incorporation.'];
+                break;
+            case CacLookup::NAME_MISMATCH:
+                $errors = ['name' => 'This RC number is registered at CAC under a different name'.($registered !== '' ? ' ('.$registered.')' : '').'. Enter the institution name as it appears on your Certificate of Incorporation.'];
+                break;
+            case CacLookup::RC_MISMATCH:
+                $errors = ['registration_number' => 'CAC has this institution name under a different RC number. Enter the RC number on your Certificate of Incorporation.'];
+                break;
+            default:
+                $errors = ['registration_number' => 'Your CAC details could not be verified right now because the CAC register could not be reached. Please try again in a few minutes.'];
+        }
+
+        throw ValidationException::withMessages($errors);
     }
 
     public function record(Institution $institution, array $check, ?User $by = null): CacLookup

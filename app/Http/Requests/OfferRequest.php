@@ -46,6 +46,8 @@ class OfferRequest extends FormRequest
         $universe = (array) ($types[$securityType]['universe'] ?? []);
         $method = (string) $this->input('price_discovery_method');
         $isCreate = $this->isMethod('post');
+        // Coupon, discount and profit rates are percentages; for equities and depository receipts the field is a share price.
+        $percent = in_array($securityType, ['equities', 'depository_receipts'], true) ? [] : ['max:100'];
 
         return [
             'issuer_name' => ['required', 'string', 'max:191'],
@@ -66,9 +68,9 @@ class OfferRequest extends FormRequest
             'investor_universe' => ['required', 'array', 'min:1'],
             'investor_universe.*' => [Rule::in($universe)],
 
-            'rate' => [$method === Offer::FIXED_RATE ? 'required' : 'nullable', 'numeric', 'gt:0'],
+            'rate' => array_merge([$method === Offer::FIXED_RATE ? 'required' : 'nullable', 'numeric', 'gt:0'], $percent),
             'rate_min' => [$method === Offer::BOOK_BUILDING ? 'required' : 'nullable', 'numeric', 'gt:0'],
-            'rate_max' => [$method === Offer::BOOK_BUILDING ? 'required' : 'nullable', 'numeric', 'gte:rate_min'],
+            'rate_max' => array_merge([$method === Offer::BOOK_BUILDING ? 'required' : 'nullable', 'numeric', 'gte:rate_min'], $percent),
             'implied_yield' => ['required', 'numeric', 'min:0'],
             'issue_price' => ['required', 'numeric', 'gt:0'],
             'maturity_date' => [$hasTenor ? 'required' : 'nullable', 'date', $this->comparedToCloseDay('after')],

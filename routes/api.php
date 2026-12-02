@@ -123,6 +123,11 @@ Route::middleware(['auth:api', 'idle', 'active'])->group(function ($router) {
 
         Route::get('settings', [ManagementController::class, 'settings'])->name('admin.settings');
         Route::put('settings', [ManagementController::class, 'updateSettings'])->name('admin.settings.update');
+
+        Route::get('banks', [BankController::class, 'manage'])->name('admin.banks.index');
+        Route::post('banks', [BankController::class, 'store'])->name('admin.banks.store');
+        Route::put('banks/{bank}', [BankController::class, 'update'])->name('admin.banks.update');
+        Route::delete('banks/{bank}', [BankController::class, 'destroy'])->name('admin.banks.destroy');
     });
 
     Route::middleware('role:tsp')->prefix('tsp')->group(function ($router) {

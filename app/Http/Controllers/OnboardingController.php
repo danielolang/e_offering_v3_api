@@ -76,7 +76,7 @@ class OnboardingController extends Controller
             'registration_number.unique' => 'An institution with this CAC registration number is already onboarded.',
         ]);
 
-        // The RC number and name must match the CAC register (unless CAC cannot be reached).
+        // Always searched and stored; it stops the request only when CAC_ENFORCE is on.
         $check = $cac->enabled() ? $cac->search($data['registration_number'], $data['name']) : null;
         if ($check) {
             $cac->assertValid($check);

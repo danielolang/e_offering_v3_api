@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\Bank;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
@@ -110,5 +112,91 @@ class BankDirectoryTest extends TestCase
 
         $this->get(route('banks.index'))->assertUnauthorized();
         $this->actingAs($this->retailInvestor())->get(route('banks.index'))->assertOk()->assertJsonPath('data.banks', []);
+    }
+
+    private function admin(): User
+    {
+        return User::factory()->create(['type' => User::TYPE_ADMIN, 'access_level' => User::INPUTTER]);
+    }
+
+    public function test_banks_the_admin_maintains_join_the_paystack_list(): void
+    {
+        Http::fake($this->fakeBanks());
+        $admin = $this->admin();
+
+        // A bank Paystack does not have, with no code: listed, account name typed by hand.
+        $this->actingAs($admin)->post(route('admin.banks.store'), ['name' => '  Alpha   Microfinance Bank ', 'code' => '', 'is_active' => true])->assertOk();
+        // A bank Paystack does not have, with a code: listed and looked up with that code.
+        $this->actingAs($admin)->post(route('admin.banks.store'), ['name' => 'New Digital Bank', 'code' => '50999', 'is_active' => true])->assertOk();
+        // Same name as a Paystack bank, no code: one entry, Paystack's code kept.
+        $this->actingAs($admin)->post(route('admin.banks.store'), ['name' => 'zenith bank', 'code' => null, 'is_active' => true])->assertOk();
+
+        $banks = $this->actingAs($this->retailInvestor())->get(route('banks.index'))->assertOk()->json('data.banks');
+        $this->assertSame([
+            ['name' => 'Alpha Microfinance Bank', 'code' => ''],
+            ['name' => 'Guaranty Trust Bank', 'code' => '058'],
+            ['name' => 'New Digital Bank', 'code' => '50999'],
+            ['name' => 'zenith bank', 'code' => '057'],
+        ], $banks);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'bank.created', 'user_id' => $admin->id]);
+    }
+
+    public function test_an_admin_bank_code_is_accepted_for_the_account_lookup(): void
+    {
+        Http::fake($this->fakeBanks() + [
+            'paystack.test/bank/resolve*' => Http::response(['status' => true, 'data' => ['account_name' => 'JOHN DOE']]),
+        ]);
+        Bank::create(['name' => 'New Digital Bank', 'code' => '50999']);
+
+        $this->actingAs($this->retailInvestor())
+            ->get(route('banks.resolve', ['account_number' => '0123456789', 'bank_code' => '50999']))
+            ->assertOk()->assertJsonPath('data.account_name', 'JOHN DOE');
+    }
+
+    public function test_an_inactive_admin_bank_is_left_out_along_with_the_paystack_bank_of_that_name(): void
+    {
+        Http::fake($this->fakeBanks());
+        $admin = $this->admin();
+        $bank = Bank::create(['name' => 'Zenith Bank', 'is_active' => true]);
+
+        $this->actingAs($admin)->put(route('admin.banks.update', $bank), ['name' => 'Zenith Bank', 'code' => '', 'is_active' => false])->assertOk();
+        $user = $this->retailInvestor();
+        $this->assertSame([['name' => 'Guaranty Trust Bank', 'code' => '058']], $this->actingAs($user)->get(route('banks.index'))->json('data.banks'));
+        $this->actingAs($user)->get(route('banks.resolve', ['account_number' => '0123456789', 'bank_code' => '057']))->assertJsonValidationErrors('bank_code');
+
+        // Removing the admin entry gives the Paystack bank back.
+        $this->actingAs($admin)->delete(route('admin.banks.destroy', $bank))->assertOk();
+        $this->assertCount(2, $this->actingAs($user)->get(route('banks.index'))->json('data.banks'));
+    }
+
+    public function test_admin_banks_remain_when_paystack_is_down(): void
+    {
+        Http::fake(['paystack.test/*' => Http::response([], 500)]);
+        Bank::create(['name' => 'Alpha Microfinance Bank']);
+
+        $this->actingAs($this->retailInvestor())->get(route('banks.index'))->assertOk()
+            ->assertJsonPath('data.banks', [['name' => 'Alpha Microfinance Bank', 'code' => '']]);
+    }
+
+    public function test_the_admin_screen_lists_both_sources_and_is_closed_to_other_roles(): void
+    {
+        Http::fake($this->fakeBanks());
+        $admin = $this->admin();
+        Bank::create(['name' => 'Zenith Bank']);
+        Bank::create(['name' => 'Alpha Microfinance Bank']);
+
+        $data = $this->actingAs($admin)->get(route('admin.banks.index'))->assertOk()->json('data');
+        $this->assertCount(2, $data['paystackBanks']);
+        $this->assertSame(['Alpha Microfinance Bank', 'Zenith Bank'], array_column($data['banks'], 'name'));
+        $this->assertSame([false, true], array_column($data['banks'], 'in_paystack'));
+        $this->assertSame([null, '057'], array_column($data['banks'], 'lookup_code'));
+
+        // The same name twice, in any letter case, and a malformed code are refused.
+        $this->actingAs($admin)->post(route('admin.banks.store'), ['name' => 'ZENITH BANK', 'is_active' => true])->assertJsonValidationErrors('name');
+        $this->actingAs($admin)->post(route('admin.banks.store'), ['name' => 'Beta Bank', 'code' => '05 8!', 'is_active' => true])->assertJsonValidationErrors('code');
+
+        $investor = $this->retailInvestor();
+        $this->actingAs($investor)->get(route('admin.banks.index'))->assertForbidden();
+        $this->actingAs($investor)->post(route('admin.banks.store'), ['name' => 'Beta Bank', 'is_active' => true])->assertForbidden();
     }
 }
