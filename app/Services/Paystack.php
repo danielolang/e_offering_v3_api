@@ -2,14 +2,15 @@
 
 namespace App\Services;
 
+use App\Models\Bank;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * Paystack bank directory: the list of Nigerian banks and the name on an account number,
- * used wherever the platform collects bank details.
+ * Bank directory: the list of Nigerian banks (Paystack's, plus the banks FMDQ Admin maintains)
+ * and the name on an account number, used wherever the platform collects bank details.
  *
  *   GET {url}/bank?country=nigeria                              -> banks (name, code)
  *   GET {url}/bank/resolve?account_number=..&bank_code=..       -> account_name
@@ -29,12 +30,42 @@ class Paystack
     }
 
     /**
-     * Active banks, one per name, A to Z. Empty when Paystack cannot be reached, so the
-     * forms fall back to typing the bank name.
+     * The bank list every form uses: the banks from Paystack together with the banks FMDQ Admin
+     * maintains, one per name, A to Z. An admin bank with a code of its own replaces Paystack's
+     * code; without one it takes Paystack's code for the same name, or has none (the account
+     * name is then typed, not looked up). An inactive admin bank is left out, and so is the
+     * Paystack bank of the same name. When Paystack cannot be reached the admin banks remain.
      *
      * @return array<int, array{name: string, code: string}>
      */
     public function banks(): array
+    {
+        $banks = [];
+        foreach ($this->paystackBanks() as $bank) {
+            $banks[strtolower($bank['name'])] = $bank;
+        }
+
+        foreach (Bank::query()->orderBy('name')->get() as $own) {
+            $key = strtolower(trim($own->name));
+            if (! $own->is_active) {
+                unset($banks[$key]);
+
+                continue;
+            }
+            $code = trim((string) $own->code);
+            $banks[$key] = ['name' => trim($own->name), 'code' => $code !== '' ? $code : ($banks[$key]['code'] ?? '')];
+        }
+        ksort($banks);
+
+        return array_values($banks);
+    }
+
+    /**
+     * Active banks at Paystack, one per name, A to Z. Empty when Paystack cannot be reached.
+     *
+     * @return array<int, array{name: string, code: string}>
+     */
+    public function paystackBanks(): array
     {
         $cached = Cache::get('paystack.banks');
         if (is_array($cached)) {
@@ -77,7 +108,7 @@ class Paystack
     public function hasBank(string $code): bool
     {
         foreach ($this->banks() as $bank) {
-            if ($bank['code'] === $code) {
+            if ($code !== '' && $bank['code'] === $code) {
                 return true;
             }
         }

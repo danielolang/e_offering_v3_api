@@ -161,9 +161,45 @@ class OnboardingApiTest extends TestCase
         ])->assertStatus(422)->assertJsonValidationErrors('users');
     }
 
+    public function test_with_the_cac_check_enforced_only_a_verified_institution_can_submit(): void
+    {
+        config(['services.cac.driver' => 'cac', 'services.cac.enforce' => true]);
+        $company = ['approvedName' => 'CAVIDEL LIMITED', 'rcNumber' => '1235440', 'classificationName' => 'COMPANY', 'status' => 'ACTIVE'];
+        $none = ['status' => 200, 'data' => [], 'success' => true];
+        $found = ['status' => 200, 'data' => [$company], 'success' => true];
+        \Illuminate\Support\Facades\Http::fake([
+            '*' => \Illuminate\Support\Facades\Http::sequence()
+                ->push($none)->push($none)     // 1: neither found
+                ->push($none)->push($found)    // 2: name found under another RC number
+                ->push($found)                 // 3: RC number found under another name
+                ->push([], 500)                // 4: CAC down
+                ->push($found),                // 5: both match
+        ]);
+        $n = 0;
+        $submit = function (string $name, string $rc) use (&$n) {
+            $n++;
+
+            return $this->postJson('/api/onboarding/institutional', [
+                'consent' => true, 'category' => 'qii', 'email' => "office{$n}@cavidel.test", 'name' => $name, 'registration_number' => $rc,
+                'certificate' => UploadedFile::fake()->create('cac.pdf', 50, 'application/pdf'),
+                'users' => [['name' => 'Ada Rep', 'email' => "rep{$n}@cavidel.test"]],
+            ]);
+        };
+
+        $submit('Nothing Like It Ltd', '9999999')->assertStatus(422)->assertJsonValidationErrors(['registration_number' => 'Neither this RC number']);
+        $submit('Cavidel Limited', '9999999')->assertStatus(422)->assertJsonValidationErrors(['registration_number' => 'different RC number']);
+        $submit('Cavidel Partners', 'RC 1235440')->assertStatus(422)->assertJsonValidationErrors(['name' => 'CAVIDEL LIMITED']);
+        $submit('Cavidel Limited', '1235440')->assertStatus(422)->assertJsonValidationErrors(['registration_number' => 'could not be reached']);
+        $this->assertSame(0, Institution::where('email', 'like', 'office%@cavidel.test')->count());
+
+        $submit('Cavidel Ltd', 'RC-1235440')->assertOk();
+        $this->assertSame('verified', Institution::where('name', 'Cavidel Ltd')->firstOrFail()->cacLookups()->first()->result);
+    }
+
     public function test_cac_register_checks_rc_number_and_name_and_admin_can_refresh(): void
     {
-        config(['services.cac.driver' => 'cac']);
+        // Not enforced: every request goes through, with what CAC said kept for the reviewer.
+        config(['services.cac.driver' => 'cac', 'services.cac.enforce' => false]);
         $company = ['approvedName' => 'CAVIDEL LIMITED', 'rcNumber' => '1235440', 'companyRegistrationDate' => '2015-01-12T01:00:00Z', 'classificationName' => 'COMPANY', 'status' => 'INACTIVE'];
         $none = ['status' => 200, 'data' => [], 'success' => true];
         $found = ['status' => 200, 'data' => [$company], 'success' => true];
@@ -189,9 +225,9 @@ class OnboardingApiTest extends TestCase
             return Institution::where('name', $name)->firstOrFail()->cacLookups()->first()->result;
         };
 
-        // 1. CAC knows neither the RC number nor the name: refused.
-        $this->postJson('/api/onboarding/institutional', $payload(['name' => 'Nothing Like It Ltd', 'registration_number' => '9999999']))
-            ->assertStatus(422)->assertJsonValidationErrors('registration_number');
+        // 1. CAC knows neither the RC number nor the name: accepted, flagged for the reviewer.
+        $this->postJson('/api/onboarding/institutional', $payload(['name' => 'Nothing Like It Ltd', 'registration_number' => '8888888']))->assertOk();
+        $this->assertSame('not_found', $resultFor('Nothing Like It Ltd'));
 
         // 2. Name known, RC number not: accepted, flagged for the reviewer.
         $this->postJson('/api/onboarding/institutional', $payload(['name' => 'Cavidel Limited', 'registration_number' => '9999999']))->assertOk();

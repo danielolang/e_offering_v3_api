@@ -88,6 +88,10 @@ return [
     'cac' => [
         'driver' => env('CAC_DRIVER', 'cac'),
         'url' => env('CAC_SEARCH_URL', 'https://authapp.cac.gov.ng/name_similarity_app/api/public_search/search'),
+        // The register is always searched and the answer kept for the reviewer. With CAC_ENFORCE on,
+        // a QII / Non-QII request is refused unless CAC confirms both the RC number and the name;
+        // with it off, the request goes through whatever CAC says.
+        'enforce' => (bool) env('CAC_ENFORCE', true),
         'timeout' => (int) env('CAC_TIMEOUT', 15),
         // Path to a CA bundle (PEM) when PHP's default one does not trust the chain, e.g. behind
         // a TLS-inspecting proxy. Certificate checks always stay on.
