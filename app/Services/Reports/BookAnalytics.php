@@ -69,6 +69,7 @@ class BookAnalytics
 
         return [
             'offer_size' => $size / 100,
+            'offer_size_type' => $offer->offer_size_type,
             'total_subscription' => $total / 100,
             'valid_subscription' => $valid / 100,
             'paid_subscription' => $paid / 100,

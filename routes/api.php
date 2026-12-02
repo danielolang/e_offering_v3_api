@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AllotmentController;
 use App\Http\Controllers\AuditController;
+use App\Http\Controllers\BankController;
 use App\Http\Controllers\BidController;
 use App\Http\Controllers\InvestorController;
 use App\Http\Controllers\LodgementController;
@@ -82,6 +83,10 @@ Route::middleware(['auth:api', 'idle', 'active'])->group(function ($router) {
         Route::put('password', [ProfileController::class, 'updatePassword']);
     });
 
+    // Bank list and account-name lookup for every form with bank details.
+    Route::get('banks', [BankController::class, 'index'])->name('banks.index');
+    Route::get('banks/resolve', [BankController::class, 'resolve'])->middleware('throttle:30,1')->name('banks.resolve');
+
     Route::prefix('notifications')->group(function ($router) {
         Route::get('/', [NotificationController::class, 'index'])->name('notifications.index');
         Route::post('read-all', [NotificationController::class, 'readAll']);
@@ -153,6 +158,7 @@ Route::middleware(['auth:api', 'idle', 'active'])->group(function ($router) {
 
     Route::middleware(['role:tsp', 'tsp.access'])->prefix('tsp')->name('tsp.')->group(function () {
             Route::get('/', TspDashboardController::class)->name('dashboard');
+            Route::get('maturities/export', [TspDashboardController::class, 'maturitiesExport'])->name('maturities.export');
 
             Route::get('offers', [OfferController::class, 'index'])->name('offers.index');
             Route::get('offers/create', [OfferController::class, 'create'])->middleware('role:tsp,inputter')->name('offers.create');
@@ -198,6 +204,7 @@ Route::middleware(['auth:api', 'idle', 'active'])->group(function ($router) {
 
     Route::middleware('role:investor')->prefix('investor')->name('investor.')->group(function () {
         Route::get('/', [InvestorController::class, 'dashboard'])->name('dashboard');
+        Route::get('maturities/export', [InvestorController::class, 'maturitiesExport'])->name('maturities.export');
         Route::get('offers', [InvestorController::class, 'offers'])->name('offers.index');
         Route::get('offers/{offer}', [InvestorController::class, 'offer'])->name('offers.show');
         Route::get('history', [InvestorController::class, 'history'])->name('history');

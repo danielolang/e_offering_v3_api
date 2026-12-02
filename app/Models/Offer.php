@@ -36,6 +36,10 @@ class Offer extends Model
     public const COMPETITIVE = 'competitive';
     public const BOOK_BUILDING = 'book_building';
 
+    /** Offer size: exactly this amount, or anything up to it. */
+    public const SIZE_FIXED = 'fixed';
+    public const SIZE_UP_TO = 'up_to';
+
     /** Fields the inputter may change after launch through an amendment (s4.6). */
     public const AMENDABLE = [
         'open_at', 'close_at', 'offer_size', 'min_subscription_threshold', 'min_subscription_amount',
@@ -44,9 +48,12 @@ class Offer extends Model
         'bank_name', 'bank_account_name', 'bank_account_number',
     ];
 
+    /** Offers created before the option existed were all shown as "Up to". */
+    protected $attributes = ['offer_size_type' => self::SIZE_UP_TO];
+
     protected $fillable = [
         'reference', 'institution_id', 'created_by', 'issuer_name', 'issue_description', 'issue_series',
-        'offer_size', 'min_subscription_threshold', 'issuer_type', 'security_type', 'open_at', 'close_at',
+        'offer_size', 'offer_size_type', 'min_subscription_threshold', 'issuer_type', 'security_type', 'open_at', 'close_at',
         'min_subscription_amount', 'subsequent_increment', 'tenor', 'day_count_fraction',
         'price_discovery_method', 'investor_universe', 'rate', 'rate_min', 'rate_max', 'implied_yield',
         'issue_price', 'maturity_date', 'allotment_date', 'bank_name', 'bank_account_name',

@@ -13,7 +13,7 @@ class PublicController extends Controller
         $offer = Offer::where('reference', $reference)->where('status', Offer::LIVE)->with('institution:id,name')->firstOrFail();
 
         return successResponse('Fetched.', ['offer' => array_merge($offer->only([
-            'reference', 'issuer_name', 'issuer_type', 'issue_description', 'issue_series', 'offer_size', 'open_at', 'close_at',
+            'reference', 'issuer_name', 'issuer_type', 'issue_description', 'issue_series', 'offer_size', 'offer_size_type', 'open_at', 'close_at',
             'tenor', 'rate', 'rate_min', 'rate_max', 'issue_price', 'min_subscription_amount',
             'security_type_label', 'rate_label', 'price_discovery_label',
         ]), [

@@ -78,13 +78,14 @@ class RegistrationController extends Controller
             'registered_address' => ['required', 'string', 'max:255'],
             'contact_name' => ['required', 'string', 'max:191'],
             'contact_role' => ['required', 'string', 'max:100'],
-            'contact_phone' => ['required', 'string', 'max:30'],
+            'contact_phone' => ['required', 'string', 'max:30', 'not_regex:/[A-Za-z]/'],
             'bank_name' => ['required', 'string', 'max:100'],
             'bank_account_name' => ['required', 'string', 'max:191'],
             'bank_account_number' => ['required', 'digits:10'],
         ], [
             'bank_account_number.digits' => 'The account number must be exactly 10 digits.',
             'bank_account_number.required' => 'The account number is required.',
+            'contact_phone.not_regex' => 'The contact number must contain numbers alone.',
         ]);
 
         $institution = $request->user()->institution;

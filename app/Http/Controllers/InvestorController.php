@@ -7,7 +7,9 @@ use App\Models\Allotment;
 use App\Models\Bid;
 use App\Models\Offer;
 use App\Models\OfferDocument;
+use App\Services\Reports\Exporter;
 use App\Support\Access;
+use App\Support\UpcomingMaturities;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 
@@ -33,6 +35,9 @@ class InvestorController extends Controller
             }
         }
 
+        $maturityFilters = UpcomingMaturities::filters($request);
+        $maturities = UpcomingMaturities::forInvestor($user, $maturityFilters);
+
         return successResponse('Fetched.', [
             'stats' => [
                 'active_bids' => $bids->where('status', Bid::ACTIVE)->count(),
@@ -43,6 +48,9 @@ class InvestorController extends Controller
             'portfolio' => collect($portfolio)->map(function ($v, $k) {
                 return ['type' => $k, 'value' => $v];
             })->values(),
+            'upcomingMaturities' => $maturities['rows'],
+            'maturityFilters' => $maturityFilters,
+            'maturityOptions' => $maturities['options'],
             'openOffers' => $this->eligibleQuery($request)->openForBidding()->with('institution:id,name')->orderBy('close_at')->limit(6)->get(),
             'bids' => $bids->take(10)->values()->map(function (Bid $bid) {
                 return $this->bidRow($bid);
@@ -51,6 +59,21 @@ class InvestorController extends Controller
                 return ['id' => $n->id, 'title' => $n->data['title'] ?? '', 'message' => $n->data['message'] ?? '', 'url' => $n->data['url'] ?? null, 'read_at' => $n->read_at, 'created_at' => $n->created_at->toDateTimeString()];
             }),
         ]);
+    }
+
+    /** Excel/CSV of the dashboard's upcoming maturities, with the same investor-class filter. */
+    public function maturitiesExport(Request $request, Exporter $exporter)
+    {
+        $filters = UpcomingMaturities::filters($request);
+        $rows = UpcomingMaturities::forInvestor($request->user(), $filters)['rows'];
+
+        return $exporter->download(
+            'upcoming-maturities',
+            UpcomingMaturities::headings('Amount allotted'),
+            UpcomingMaturities::exportRows($rows),
+            (string) $request->query('format', 'xlsx'),
+            UpcomingMaturities::title(['class' => $filters['class']])
+        );
     }
 
     public function offers(Request $request): JsonResponse

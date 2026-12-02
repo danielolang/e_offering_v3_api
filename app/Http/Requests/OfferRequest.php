@@ -25,23 +25,16 @@ class OfferRequest extends FormRequest
             return is_string($v) ? str_replace([',', ' '], '', $v) : $v;
         };
 
-        $types = config('eoffering.security_types');
-        $securityType = (string) $this->input('security_type');
-        $hasTenor = (bool) ($types[$securityType]['has_tenor'] ?? true);
-
         $merges = [
             'offer_size' => $clean($this->input('offer_size')),
+            'offer_size_type' => $this->input('offer_size_type') ?: 'up_to',
             'min_subscription_amount' => $clean($this->input('min_subscription_amount')),
             'subsequent_increment' => $clean($this->input('subsequent_increment')),
             'uses_receiving_agents' => $this->boolean('uses_receiving_agents'),
         ];
 
-        if (! $hasTenor) {
-            $merges['tenor'] = null;
-            $merges['maturity_date'] = null;
-            $merges['day_count_fraction'] = null;
-        }
-
+        // Tenor, maturity date and day count are optional (not cleared) for a security type
+        // without a tenor, so what the sponsor enters is kept.
         $this->merge($merges);
     }
 
@@ -59,6 +52,7 @@ class OfferRequest extends FormRequest
             'issue_description' => ['required', 'string', 'max:2000'],
             'issue_series' => ['nullable', 'string', 'max:100'],
             'offer_size' => ['required', 'numeric', 'gt:0'],
+            'offer_size_type' => ['required', Rule::in(['fixed', 'up_to'])],
             'min_subscription_threshold' => ['required', 'numeric', 'between:0,100'],
             'issuer_type' => ['required', Rule::in(config('eoffering.issuer_types'))],
             'security_type' => ['required', Rule::in(array_keys($types))],
@@ -77,7 +71,7 @@ class OfferRequest extends FormRequest
             'rate_max' => [$method === Offer::BOOK_BUILDING ? 'required' : 'nullable', 'numeric', 'gte:rate_min'],
             'implied_yield' => ['required', 'numeric', 'min:0'],
             'issue_price' => ['required', 'numeric', 'gt:0'],
-            'maturity_date' => $hasTenor ? ['required', 'date', $this->comparedToCloseDay('after')] : ['nullable'],
+            'maturity_date' => [$hasTenor ? 'required' : 'nullable', 'date', $this->comparedToCloseDay('after')],
             'allotment_date' => ['required', 'date', $this->comparedToCloseDay('on or after')],
 
             'uses_receiving_agents' => ['boolean'],
@@ -173,7 +167,7 @@ class OfferRequest extends FormRequest
         $data = $this->validated();
 
         return array_intersect_key($data, array_flip([
-            'issuer_name', 'issue_description', 'issue_series', 'offer_size', 'min_subscription_threshold',
+            'issuer_name', 'issue_description', 'issue_series', 'offer_size', 'offer_size_type', 'min_subscription_threshold',
             'issuer_type', 'security_type', 'open_at', 'close_at', 'min_subscription_amount', 'subsequent_increment',
             'tenor', 'day_count_fraction', 'price_discovery_method', 'investor_universe', 'rate', 'rate_min', 'rate_max',
             'implied_yield', 'issue_price', 'maturity_date', 'allotment_date', 'uses_receiving_agents', 'bank_name',

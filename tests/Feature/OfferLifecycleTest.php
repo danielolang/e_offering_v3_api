@@ -8,6 +8,7 @@ use App\Models\Offer;
 use App\Models\OfferAmendment;
 use App\Models\Setting;
 use App\Models\User;
+use App\Notifications\PlatformNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
@@ -181,6 +182,86 @@ class OfferLifecycleTest extends TestCase
         $this->get(route('tsp.reports.show', $offer))->assertOk();
         $this->assertDatabaseHas('workflow_actions', ['offer_id' => $offer->id, 'stage' => 'tsp_authoriser', 'decision' => 'rejected']);
         $this->assertDatabaseHas('audit_logs', ['offer_id' => $offer->id, 'action' => 'allotment.lodged']);
+    }
+
+    public function test_fcfs_guaranteed_can_be_chosen_and_hybrid_cannot(): void
+    {
+        $tsp = $this->tspInstitution();
+        $inputter = $this->tspUser($tsp, User::INPUTTER);
+        $offer = $this->createLaunchedOffer($inputter, $this->tspUser($tsp, User::AUTHORISER));
+
+        $this->travel(2)->days();
+        $first = $this->bid($this->retailInvestor(), $offer, ['amount' => '700000', 'rate' => 18.0]);
+        $this->travel(1)->minutes();
+        $second = $this->bid($this->qiiInvestor(), $offer, ['amount' => '800000', 'rate' => 18.0]);
+
+        $this->travel(5)->days();
+        $this->actingAs($inputter)->post(route('tsp.allotments.initiate', $offer))->assertSuccessful();
+        $allotment = $offer->fresh()->allotment;
+        $allotted = function (Bid $bid) use ($allotment) {
+            return $allotment->items()->where('bid_id', $bid->id)->value('allotted');
+        };
+
+        // Plain FCFS: the first bid in is filled, the second would exceed the 1m issue.
+        $this->put(route('tsp.allotments.configure', $offer), ['method' => 'fcfs', 'final_rate' => 18.0])->assertSuccessful();
+        $this->assertSame('700000.00', $allotted($first));
+        $this->assertSame('0.00', $allotted($second));
+
+        // Guaranteed: the PFA is filled first although it bid later.
+        $this->put(route('tsp.allotments.configure', $offer), [
+            'method' => 'fcfs', 'fcfs_option' => 'guaranteed', 'guaranteed_classes' => ['pfa'], 'final_rate' => 18.0,
+        ])->assertSuccessful();
+        $this->assertSame('800000.00', $allotted($second));
+        $this->assertSame('0.00', $allotted($first));
+        $this->assertSame('guaranteed', $allotment->fresh()->method['fcfs_option']);
+        $this->assertSame('First Come First Served (Guaranteed investors / class)', $allotment->fresh()->method_label);
+
+        // Guaranteed with nobody selected, and the retired Hybrid, are refused.
+        $this->put(route('tsp.allotments.configure', $offer), ['method' => 'fcfs', 'fcfs_option' => 'guaranteed', 'final_rate' => 18.0])
+            ->assertJsonValidationErrors('method');
+        $this->put(route('tsp.allotments.configure', $offer), ['method' => 'hybrid', 'components' => ['guarantee', 'fcfs'], 'guaranteed_classes' => ['pfa'], 'final_rate' => 18.0])
+            ->assertJsonValidationErrors('method');
+        $this->assertSame('fcfs', $allotment->fresh()->method['method']);
+    }
+
+    public function test_the_investor_is_told_the_bid_was_received_and_is_not_an_allotment(): void
+    {
+        $tsp = $this->tspInstitution();
+        $inputter = $this->tspUser($tsp, User::INPUTTER);
+        $offer = $this->createLaunchedOffer($inputter, $this->tspUser($tsp, User::AUTHORISER));
+        $this->travel(2)->days();
+        $investor = $this->retailInvestor();
+
+        $response = $this->actingAs($investor)->post(route('investor.bids.store', $offer), array_merge($this->commitmentFields(), [
+            'investor_type' => 'individual', 'amount' => '500000', 'rate' => 18.0, 'csd_name' => 'CSCS', 'csd_account_number' => 'C123',
+            'bank_name' => 'Demo Bank', 'bank_account_name' => 'Investor', 'bank_account_number' => '1234567890',
+            'payee_type' => 'sponsor', 'declaration' => true,
+        ]))->assertSuccessful();
+
+        $notice = 'submitting a bid does not guarantee allocation or allotment';
+        $this->assertStringContainsString('Your bid has been received.', $response->json('message'));
+        $this->assertStringContainsString($notice, $response->json('message'));
+
+        $bid = Bid::latest('id')->firstOrFail();
+        Notification::assertSentTo($investor, PlatformNotification::class, function ($n) use ($bid, $notice) {
+            return $n->title === 'Bid received: '.$bid->reference
+                && strpos($n->message, 'has been received') !== false
+                && strpos($n->message, $notice) !== false
+                && strpos((string) $n->url, '/investor/bids/'.$bid->id) !== false;
+        });
+    }
+
+    public function test_offer_size_is_fixed_or_up_to_and_defaults_to_up_to(): void
+    {
+        $tsp = $this->tspInstitution();
+        $inputter = $this->tspUser($tsp, User::INPUTTER);
+        $authoriser = $this->tspUser($tsp, User::AUTHORISER);
+
+        $this->assertSame('up_to', $this->createLaunchedOffer($inputter, $authoriser)->fresh()->offer_size_type);
+
+        $fixed = $this->createLaunchedOffer($inputter, $authoriser, ['offer_size_type' => 'fixed']);
+        $this->assertSame('fixed', $fixed->fresh()->offer_size_type);
+        $this->getJson(route('public.offer', $fixed->reference))->assertJsonPath('data.offer.offer_size_type', 'fixed');
     }
 
     public function test_post_launch_amendment_is_approved_audited_and_applied(): void

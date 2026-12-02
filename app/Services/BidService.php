@@ -17,6 +17,8 @@ use Illuminate\Validation\ValidationException;
  */
 class BidService
 {
+    public const NO_GUARANTEE = 'Please note that submitting a bid does not guarantee allocation or allotment.';
+
     private const TRACKED = ['amount', 'rate', 'investor_type', 'payee_name', 'csd_account_number', 'bank_account_number'];
 
     private AuditLogger $audit;
@@ -259,6 +261,13 @@ class BidService
 
         $this->audit->log('bid.submitted', 'Submitted bid '.$bid->reference.' of '.Money::format($bid->amount).' on '.$offer->reference, $bid, [], $investor, $offer->id);
         $this->notifySponsor($offer, 'New bid on '.$offer->reference, $bid->investor_name.' placed a bid of '.Money::format($bid->amount).'.');
+        // s6.1: the investor keeps a record that the bid arrived and that it is not an allotment.
+        $this->notifier->send(
+            collect([$investor]),
+            'Bid received: '.$bid->reference,
+            'Your bid of '.Money::format($bid->amount).' on '.$offer->issuer_name.' ('.$offer->reference.') has been received. '.self::NO_GUARANTEE,
+            frontendUrl('/investor/bids/'.$bid->id)
+        );
 
         return $bid;
     }

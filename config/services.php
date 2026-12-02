@@ -45,6 +45,14 @@ return [
         'secret' => env('IGREE_SECRET'),
     ],
 
+    // Paystack bank list and account-name lookup (see App\Services\Paystack).
+    'paystack' => [
+        'secret' => env('PAYSTACK_SECRET_KEY'),
+        'url' => env('PAYSTACK_URL', 'https://api.paystack.co'),
+        // Same CA bundle convention as the CAC search below; certificate checks always stay on.
+        'ca_bundle' => env('PAYSTACK_CA_BUNDLE', is_file(storage_path('certs/ca-bundle.pem')) ? storage_path('certs/ca-bundle.pem') : null),
+    ],
+
     // FMDQ QPay hosted checkout & Payment API (see App\Services\QPay).
     'qpay' => [
         'driver' => env('QPAY_DRIVER', env('APP_ENV') === 'testing' ? 'odrum' : 'api'),

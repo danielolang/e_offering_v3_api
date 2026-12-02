@@ -19,12 +19,15 @@ use InvalidArgumentException;
  *                 exceed the issue size (First Come First Served)
  *   - pro_rata  : remaining pool shared pro-rata with the Minimum Subscription Rule
  *                 (Pro-Rata Option 3, and the tail of Options 1 and 2)
- * Hybrid = any combination of two or more of these.
+ * FCFS "Guaranteed" = guarantee, then fcfs for everybody else.
+ * Hybrid (any combination of two or more of these) is retired: it cannot be chosen any more
+ * and only runs for allotments that were saved with it.
  */
 class AllotmentEngine
 {
     public const METHOD_FCFS = 'fcfs';
     public const METHOD_PRO_RATA = 'pro_rata';
+    /** Retired: kept so allotments saved with it still load. */
     public const METHOD_HYBRID = 'hybrid';
 
     public const STEP_GUARANTEE = 'guarantee';
@@ -119,7 +122,9 @@ class AllotmentEngine
                 }
                 $remaining -= $guaranteedTotal;
             } else {
-                $notes[] = 'Guaranteed subscriptions exceed the issue size; guaranteed investors were allotted pro-rata and the rest received nothing.';
+                $notes[] = in_array(self::STEP_FCFS, $steps, true)
+                    ? 'Guaranteed subscriptions exceed the issue size; guaranteed investors were allotted in the order their bids were received and the rest received nothing.'
+                    : 'Guaranteed subscriptions exceed the issue size; guaranteed investors were allotted pro-rata and the rest received nothing.';
                 $pool = $guaranteed;
             }
         }

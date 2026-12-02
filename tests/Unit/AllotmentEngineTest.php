@@ -100,6 +100,71 @@ class AllotmentEngineTest extends TestCase
         $this->assertSame(0, $result->allotted(4), 'above the final rate: nothing');
     }
 
+    private function fcfsGuaranteed(array $classes = [], array $bidIds = []): AllotmentConfig
+    {
+        return AllotmentConfig::fromArray(['method' => 'fcfs', 'fcfs_option' => 'guaranteed', 'guaranteed_classes' => $classes, 'guaranteed_bid_ids' => $bidIds]);
+    }
+
+    public function test_fcfs_guaranteed_fills_the_guaranteed_class_before_serving_the_rest_in_order(): void
+    {
+        $bids = [
+            new AllotmentBid(1, 300, null, 10, 'bank'),
+            new AllotmentBid(2, 300, null, 20, 'bank'),
+            new AllotmentBid(3, 500, null, 30, 'pfa'),
+        ];
+
+        $result = $this->engine->run($bids, 1000, 0, $this->fcfsGuaranteed(['pfa']));
+
+        $this->assertSame(500, $result->allotted(3), 'guaranteed although it arrived last');
+        $this->assertSame(300, $result->allotted(1));
+        $this->assertSame(0, $result->allotted(2), 'would exceed the issue size');
+
+        // Plain FCFS serves the same book strictly in order.
+        $plain = $this->engine->run($bids, 1000, 0, new AllotmentConfig('fcfs'));
+        $this->assertSame([1 => 300, 2 => 300, 3 => 0], $plain->allocations);
+    }
+
+    public function test_fcfs_guaranteed_accepts_selected_investors(): void
+    {
+        $bids = [new AllotmentBid(1, 600, null, 10), new AllotmentBid(2, 600, null, 20)];
+
+        $result = $this->engine->run($bids, 1000, 0, $this->fcfsGuaranteed([], [2]));
+
+        $this->assertSame([1 => 0, 2 => 600], $result->allocations);
+    }
+
+    public function test_fcfs_guaranteed_serves_guaranteed_investors_in_order_when_they_exceed_the_issue(): void
+    {
+        $bids = [
+            new AllotmentBid(1, 700, null, 20, 'pfa'),
+            new AllotmentBid(2, 700, null, 10, 'pfa'),
+            new AllotmentBid(3, 100, null, 5, 'bank'),
+        ];
+
+        $result = $this->engine->run($bids, 1000, 0, $this->fcfsGuaranteed(['pfa']));
+
+        $this->assertSame([1 => 0, 2 => 700, 3 => 0], $result->allocations);
+        $this->assertNotEmpty($result->notes);
+    }
+
+    public function test_fcfs_guaranteed_needs_someone_to_guarantee(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        $this->engine->run([new AllotmentBid(1, 10)], 10, 0, $this->fcfsGuaranteed());
+    }
+
+    public function test_fcfs_option_is_kept_and_labelled(): void
+    {
+        $config = $this->fcfsGuaranteed(['pfa']);
+
+        $this->assertSame('guaranteed', $config->toArray()['fcfs_option']);
+        $this->assertSame('First Come First Served (Guaranteed investors / class)', $config->label());
+        $this->assertSame('standard', (new AllotmentConfig('fcfs'))->toArray()['fcfs_option']);
+        $this->assertSame('First Come First Served', AllotmentConfig::fromArray(['method' => 'fcfs'])->label());
+        $this->assertNull((new AllotmentConfig('pro_rata', 3))->toArray()['fcfs_option']);
+    }
+
     public function test_hybrid_combines_guarantee_with_fcfs(): void
     {
         $bids = [
