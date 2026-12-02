@@ -47,7 +47,7 @@ class OnboardingController extends Controller
             'consent' => ['accepted'],
             'name' => ['required', 'string', 'max:191'],
             'email' => ['required', 'email', 'max:191'],
-            'phone' => ['nullable', 'string', 'max:30'],
+            'phone' => ['nullable', 'string', 'max:30', 'not_regex:/[A-Za-z]/'],
             // Optional for TSPs: not every sponsor has an FMDQ registration number yet.
             'registration_number' => ['nullable', 'string', 'max:60'],
             'proof' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:5120'],
@@ -66,7 +66,7 @@ class OnboardingController extends Controller
             'name' => ['required', 'string', 'max:191'],
             'registration_number' => ['required', 'string', 'max:60', Rule::unique('institutions', 'registration_number')->whereIn('type', ['qii', 'non_qii'])->whereNot('status', Institution::STATUS_REJECTED)],
             'email' => ['required', 'email', 'max:191'],
-            'phone' => ['nullable', 'string', 'max:30'],
+            'phone' => ['nullable', 'string', 'max:30', 'not_regex:/[A-Za-z]/'],
             'address' => ['nullable', 'string', 'max:255'],
             'certificate' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:5120'],
             'memorandum' => ['nullable', 'file', 'mimes:pdf', 'max:10240'],
@@ -104,7 +104,7 @@ class OnboardingController extends Controller
             'regulator_body' => ['required', Rule::in(['SEC', 'CBN'])],
             'name' => ['required', 'string', 'max:191'],
             'email' => ['required', 'email', 'max:191', Rule::unique('users', 'email')],
-            'phone' => ['required', 'string', 'max:30'],
+            'phone' => ['required', 'string', 'max:30', 'not_regex:/[A-Za-z]/'],
         ], $this->messages());
 
         $institution = $this->onboarding->registerRegulator($data);
@@ -160,7 +160,7 @@ class OnboardingController extends Controller
             'verification' => ['required', 'string'],
             'email' => ['required', 'email', 'max:191', Rule::unique('users', 'email')],
             // Not asked on the form any more; the phone number on the BVN record is used instead.
-            'phone' => ['nullable', 'string', 'max:30'],
+            'phone' => ['nullable', 'string', 'max:30', 'not_regex:/[A-Za-z]/'],
             'address' => ['nullable', 'string', 'max:255'],
             'csd_name' => ['nullable', 'string', 'max:60'],
             'csd_account_number' => ['nullable', 'string', 'max:40'],
@@ -221,7 +221,7 @@ class OnboardingController extends Controller
             'users' => ['required', 'array', 'min:'.($accessLevels ? 2 : 1), 'max:20'],
             'users.*.name' => ['required', 'string', 'max:191'],
             'users.*.email' => ['required', 'email', 'max:191', 'distinct', Rule::unique('users', 'email')],
-            'users.*.phone' => ['nullable', 'string', 'max:30'],
+            'users.*.phone' => ['nullable', 'string', 'max:30', 'not_regex:/[A-Za-z]/'],
         ] + ($accessLevels ? ['users.*.access_level' => ['required', Rule::in([User::INPUTTER, User::AUTHORISER])]] : []);
     }
 

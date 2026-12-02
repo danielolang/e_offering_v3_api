@@ -8,16 +8,25 @@ use InvalidArgumentException;
  * The allotment methodology chosen by the TSP/RM (s5.2 step 5, s5.2.1).
  *
  *  method = fcfs                       -> [fcfs]
+ *  method = fcfs, option guaranteed    -> [guarantee, fcfs]
  *  method = pro_rata, option 1         -> [guarantee, pro_rata]
  *  method = pro_rata, option 2         -> [rate, pro_rata]
  *  method = pro_rata, option 3         -> [pro_rata]
- *  method = hybrid, components = [...] -> two or more of guarantee / rate / fcfs / pro_rata
+ *
+ * Hybrid (method = hybrid, components = [...]) can no longer be chosen. It is still understood
+ * here so allotments calculated with it before it was retired keep their label and figures.
  */
 class AllotmentConfig
 {
+    public const FCFS_STANDARD = 'standard';
+    public const FCFS_GUARANTEED = 'guaranteed';
+
     public string $method;
 
     public ?int $proRataOption;
+
+    /** FCFS only: selected investors / classes are filled 100% before the rest are served in order. */
+    public bool $fcfsGuaranteed = false;
 
     /** @var string[] */
     public array $components;
@@ -62,6 +71,7 @@ class AllotmentConfig
             (array) ($data['guaranteed_classes'] ?? []),
             isset($data['final_rate']) && $data['final_rate'] !== '' ? (float) $data['final_rate'] : null
         );
+        $config->fcfsGuaranteed = ($data['fcfs_option'] ?? null) === self::FCFS_GUARANTEED;
         foreach ((array) ($data['shares'] ?? []) as $component => $share) {
             if ($share !== null && $share !== '') {
                 $config->shares[$component] = (float) $share;
@@ -81,6 +91,9 @@ class AllotmentConfig
         return [
             'method' => $this->method,
             'pro_rata_option' => $this->proRataOption,
+            'fcfs_option' => $this->method === AllotmentEngine::METHOD_FCFS
+                ? ($this->fcfsGuaranteed ? self::FCFS_GUARANTEED : self::FCFS_STANDARD)
+                : null,
             'components' => $this->components,
             'guaranteed_bid_ids' => $this->guaranteedBidIds,
             'guaranteed_classes' => $this->guaranteedClasses,
@@ -95,6 +108,14 @@ class AllotmentConfig
     public function steps(): array
     {
         if ($this->method === AllotmentEngine::METHOD_FCFS) {
+            if ($this->fcfsGuaranteed) {
+                if ($this->guaranteedBidIds === [] && $this->guaranteedClasses === []) {
+                    throw new InvalidArgumentException('Select at least one investor or investor class to guarantee.');
+                }
+
+                return [AllotmentEngine::STEP_GUARANTEE, AllotmentEngine::STEP_FCFS];
+            }
+
             return [AllotmentEngine::STEP_FCFS];
         }
 
@@ -158,7 +179,7 @@ class AllotmentConfig
     public function label(): string
     {
         if ($this->method === AllotmentEngine::METHOD_FCFS) {
-            return 'First Come First Served';
+            return $this->fcfsGuaranteed ? 'First Come First Served (Guaranteed investors / class)' : 'First Come First Served';
         }
         if ($this->method === AllotmentEngine::METHOD_PRO_RATA) {
             $labels = [

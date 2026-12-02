@@ -17,7 +17,7 @@ class RegulatorController extends Controller
     public function index(Request $request): JsonResponse
     {
         $status = $request->query('status', Allotment::SEC_PENDING);
-        $allotments = Allotment::with('offer:id,reference,issuer_name,security_type,offer_size,close_at,institution_id', 'offer.institution:id,name')
+        $allotments = Allotment::with('offer:id,reference,issuer_name,security_type,offer_size,offer_size_type,close_at,institution_id', 'offer.institution:id,name')
             ->whereIn('status', [Allotment::SEC_PENDING, Allotment::SEC_REJECTED, Allotment::APPROVED, Allotment::LODGED])
             ->when($status !== 'all', function ($q) use ($status) {
                 $q->where('status', $status);

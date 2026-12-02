@@ -47,11 +47,11 @@ class BidController extends Controller
         $bid = $this->bids->place($offer, $request->user(), $request->validated(), $request->file('evidence'), $this->signatureFiles($request));
 
         if ($request->input('pay_with') === 'qpay') {
-            return $this->toQPay($request, $bid, 'Your bid has been received. Continue to QPay to pay for it.');
+            return $this->toQPay($request, $bid, 'Your bid has been received. '.BidService::NO_GUARANTEE.' Continue to QPay to pay for it.');
         }
 
         // s6.1: a bid received does not guarantee allotment.
-        return successResponse('Your bid has been received. Please note that submitting a bid does not guarantee allocation or allotment.', ['redirect' => screenPath(route('investor.bids.show', $bid))]);
+        return successResponse('Your bid has been received. '.BidService::NO_GUARANTEE, ['redirect' => screenPath(route('investor.bids.show', $bid))]);
     }
 
     /** "Pay with QPay" on the bid page, for a bid placed earlier and not yet paid. */

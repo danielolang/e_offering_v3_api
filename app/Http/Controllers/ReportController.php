@@ -83,6 +83,7 @@ class ReportController extends Controller
             ['Security Type', $offer->security_type_label],
             ['Price-Discovery Method', $offer->price_discovery_label],
             ['Offer Size', (float) $offer->offer_size],
+            ['Offer Size Type', $offer->offer_size_type === \App\Models\Offer::SIZE_FIXED ? 'Fixed' : 'Up to'],
             ['Open Date', $offer->open_at->format('F j, Y g:i A')],
             ['Close Date', $offer->close_at->format('F j, Y g:i A')],
             ['Tenor', $offer->tenor],

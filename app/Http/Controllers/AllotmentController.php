@@ -98,17 +98,15 @@ class AllotmentController extends Controller
     {
         $allotment = $this->ownedAllotment($request, $offer);
         $data = $request->validate([
-            'method' => ['required', Rule::in(['fcfs', 'pro_rata', 'hybrid'])],
+            // Hybrid is retired and can no longer be chosen.
+            'method' => ['required', Rule::in(['fcfs', 'pro_rata'])],
+            'fcfs_option' => ['nullable', Rule::in(['standard', 'guaranteed'])],
             'pro_rata_option' => ['nullable', 'required_if:method,pro_rata', Rule::in([1, 2, 3, '1', '2', '3'])],
-            'components' => ['array', 'required_if:method,hybrid'],
-            'components.*' => [Rule::in(['guarantee', 'rate', 'fcfs', 'pro_rata'])],
             'guaranteed_bid_ids' => ['array'],
             'guaranteed_bid_ids.*' => ['integer'],
             'guaranteed_classes' => ['array'],
             'guaranteed_classes.*' => [Rule::in(array_keys(config('eoffering.guarantee_classes')))],
             'final_rate' => ['nullable', 'numeric', 'gt:0'],
-            'shares' => ['array'],
-            'shares.*' => ['nullable', 'numeric', 'min:0', 'max:100'],
         ]);
         $method = $data;
         unset($method['final_rate']);

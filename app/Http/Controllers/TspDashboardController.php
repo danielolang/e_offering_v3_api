@@ -9,6 +9,8 @@ use App\Models\Bid;
 use App\Models\Offer;
 use App\Models\OfferAmendment;
 use App\Models\User;
+use App\Services\Reports\Exporter;
+use App\Support\UpcomingMaturities;
 use Illuminate\Http\Request;
 
 class TspDashboardController extends Controller
@@ -57,6 +59,9 @@ class TspDashboardController extends Controller
             })->count();
         }
 
+        $maturityFilters = UpcomingMaturities::filters($request);
+        $maturities = UpcomingMaturities::forInstitution($institutionId, $maturityFilters);
+
         return successResponse('Fetched.', [
             'stats' => [
                 'open' => $open->count(),
@@ -66,9 +71,27 @@ class TspDashboardController extends Controller
             ],
             'byType' => $byType,
             'recentOffers' => $offers->take(8)->values(),
+            'upcomingMaturities' => $maturities['rows'],
+            'maturityFilters' => $maturityFilters,
+            'maturityOptions' => $maturities['options'],
             'tasks' => $tasks,
             'activity' => AuditLog::where('institution_id', $institutionId)->latest('id')->limit(8)->get(),
             'team' => User::where('institution_id', $institutionId)->get(['id', 'name', 'email', 'access_level', 'last_login_at']),
         ]);
+    }
+
+    /** Excel/CSV of the dashboard's upcoming maturities, with the same investor / class filters. */
+    public function maturitiesExport(Request $request, Exporter $exporter)
+    {
+        $filters = UpcomingMaturities::filters($request);
+        $rows = UpcomingMaturities::forInstitution($request->user()->institution_id, $filters)['rows'];
+
+        return $exporter->download(
+            'upcoming-maturities',
+            UpcomingMaturities::headings('Total allotted'),
+            UpcomingMaturities::exportRows($rows),
+            (string) $request->query('format', 'xlsx'),
+            UpcomingMaturities::title($filters)
+        );
     }
 }
