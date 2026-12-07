@@ -404,6 +404,22 @@ class OnboardingApiTest extends TestCase
         $this->postJson('/api/onboarding/retail', $body + ['verification' => $stale])->assertStatus(422)->assertJsonValidationErrors('verification');
     }
 
+    public function test_igree_step_one_takes_names_and_an_unused_email_before_the_consent_page(): void
+    {
+        config(['services.igree.driver' => 'igree', 'services.igree.api' => 'https://igree.test/api', 'services.igree.url' => 'https://igree.test/consent']);
+        \Illuminate\Support\Facades\Http::fake(['igree.test/api/merchant/token' => \Illuminate\Support\Facades\Http::response(['token' => 'abc'])]);
+        $this->staff('admin', ['email' => 'used@x.test']);
+
+        $this->postJson('/api/onboarding/retail/verify', ['consent' => true])
+            ->assertJsonValidationErrors(['first_name', 'last_name', 'email']);
+        $this->postJson('/api/onboarding/retail/verify', ['consent' => true, 'first_name' => 'Ife', 'last_name' => 'Ola', 'email' => 'used@x.test'])
+            ->assertJsonValidationErrors('email');
+
+        $redirect = $this->postJson('/api/onboarding/retail/verify', ['consent' => true, 'first_name' => 'Ife', 'last_name' => 'Ola', 'email' => 'ife@x.test'])
+            ->assertOk()->json('data.redirect');
+        $this->assertStringStartsWith('https://igree.test/consent?token=abc', $redirect);
+    }
+
     public function test_retail_onboarding_completes_and_never_returns_the_full_bvn(): void
     {
         $verified = $this->postJson('/api/onboarding/retail/verify', ['consent' => true, 'bvn' => '22212345678', 'first_name' => 'Ife', 'last_name' => 'Ola'])->assertOk();
