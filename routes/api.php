@@ -113,6 +113,7 @@ Route::middleware(['auth:api', 'idle', 'active'])->group(function ($router) {
         Route::get('users', [ManagementController::class, 'users'])->name('admin.users.index');
         Route::post('users', [ManagementController::class, 'storeUser'])->name('admin.users.store');
         Route::post('users/{user}/status', [ManagementController::class, 'toggleUser'])->name('admin.users.status');
+        Route::post('regulators', [ManagementController::class, 'storeRegulator'])->name('admin.regulators.store');
 
         Route::get('fees', [ManagementController::class, 'fees'])->name('admin.fees.index');
         Route::post('fees/{invoice}/approve', [ManagementController::class, 'approveFee'])->name('admin.fees.approve');

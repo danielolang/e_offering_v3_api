@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Institution;
+use App\Models\Setting;
 use App\Models\User;
 use App\Services\BvnVerifier;
 use App\Services\CacRegistry;
@@ -37,6 +38,8 @@ class OnboardingController extends Controller
     {
         return successResponse('Account types fetched.', [
             'accountTypes' => config('eoffering.account_types'),
+            // When off, the Regulator card stays but leads to sign-in: FMDQ creates those accounts.
+            'regulatorSelfRegistration' => (bool) Setting::get('regulator_self_registration_enabled'),
             'usesIgree' => $verifier->usesConsentRedirect(),
         ]);
     }
@@ -99,6 +102,8 @@ class OnboardingController extends Controller
 
     public function storeRegulator(Request $request): JsonResponse
     {
+        abort_unless(Setting::get('regulator_self_registration_enabled'), 403, 'Regulator accounts are created by FMDQ. Contact FMDQ to request access.');
+
         $data = $request->validate([
             'consent' => ['accepted'],
             'regulator_body' => ['required', Rule::in(['SEC', 'CBN'])],

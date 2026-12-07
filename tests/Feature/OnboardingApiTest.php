@@ -57,6 +57,62 @@ class OnboardingApiTest extends TestCase
         $this->getJson('/api/onboarding/account-types')->assertOk()->assertJsonCount(4, 'data.accountTypes');
     }
 
+    public function test_regulator_self_registration_follows_the_admin_switch(): void
+    {
+        $body = ['consent' => true, 'regulator_body' => 'SEC', 'name' => 'Rev', 'email' => 'self@sec.test', 'phone' => '0803'];
+
+        $this->bearer($this->staff())->putJson('/api/admin/settings', [
+            'fmdq_admin_review_enabled' => false, 'platform_fee_enabled' => false, 'platform_fee_amount' => 0,
+            'regulator_self_registration_enabled' => false,
+        ])->assertOk();
+        $this->assertFalse(Setting::get('regulator_self_registration_enabled'));
+
+        $this->getJson('/api/onboarding/account-types')->assertOk()->assertJsonCount(4, 'data.accountTypes')->assertJsonPath('data.regulatorSelfRegistration', false);
+        $this->postJson('/api/onboarding/regulator', $body)->assertStatus(403);
+        $this->assertDatabaseMissing('users', ['email' => 'self@sec.test']);
+
+        Setting::put('regulator_self_registration_enabled', true);
+        $this->postJson('/api/onboarding/regulator', $body)->assertOk();
+        $this->assertDatabaseHas('users', ['email' => 'self@sec.test', 'status' => User::STATUS_PENDING]);
+    }
+
+    public function test_admin_profiles_a_regulator_who_is_emailed_a_login_link(): void
+    {
+        // Works with self-registration off: it is the only way in then.
+        Setting::put('regulator_self_registration_enabled', false);
+        $admin = $this->staff();
+
+        $this->bearer($admin)->postJson('/api/admin/regulators', [
+            'regulator_body' => 'CBN', 'name' => 'Ngozi Bello', 'email' => 'Ngozi@cbn.test', 'phone' => '08030000000',
+        ])->assertOk();
+
+        $user = User::where('email', 'ngozi@cbn.test')->firstOrFail();
+        $this->assertSame(User::TYPE_REGULATOR, $user->type);
+        $this->assertSame(User::STATUS_ACTIVE, $user->status);
+        $this->assertSame('CBN', $user->institution->regulator_body);
+        $this->assertSame(Institution::STATUS_APPROVED, $user->institution->status);
+        Notification::assertSentTo($user, PlatformNotification::class, function ($n) {
+            return str_contains((string) $n->url, '/auth/reset-password?token=');
+        });
+    }
+
+    public function test_regulator_profile_needs_every_field_and_an_unused_email(): void
+    {
+        $admin = $this->staff();
+        $taken = $this->staff('investor', ['email' => 'taken@x.test']);
+
+        $this->bearer($admin)->postJson('/api/admin/regulators', [])
+            ->assertStatus(422)->assertJsonValidationErrors(['regulator_body', 'name', 'email', 'phone']);
+        $this->postJson('/api/admin/regulators', ['regulator_body' => 'FRC', 'name' => 'A', 'email' => 'a@frc.test', 'phone' => '0803'])
+            ->assertStatus(422)->assertJsonValidationErrors('regulator_body');
+
+        $this->postJson('/api/admin/regulators', ['regulator_body' => 'SEC', 'name' => 'A', 'email' => $taken->email, 'phone' => '0803'])
+            ->assertStatus(422)->assertJsonValidationErrors(['email' => 'This email address is already registered.']);
+        $this->assertSame(0, Institution::where('type', 'regulator')->count());
+
+        $this->bearer($this->staff('investor'))->postJson('/api/admin/regulators', [])->assertStatus(403);
+    }
+
     public function test_tsp_needs_consent(): void
     {
         $payload = $this->tspPayload($this->bothLevels());
