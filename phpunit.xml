@@ -22,6 +22,7 @@
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="CACHE_DRIVER" value="array"/>
         <env name="CAC_DRIVER" value="off"/>
+        <env name="IGREE_DRIVER" value="manual"/>
         <env name="OTP_BYPASS" value="false"/>
         <env name="DB_CONNECTION" value="sqlite"/>
         <env name="DB_DATABASE" value=":memory:"/>

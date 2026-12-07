@@ -34,6 +34,9 @@ Route::prefix('auth')->group(function ($router) {
 
 Route::prefix('onboarding')->group(function ($router) {
     Route::get('account-types', [OnboardingController::class, 'accountTypes']);
+    // Retail step 2 bank details: the bank list, and the account-name lookup for a verified BVN only.
+    Route::get('banks', [BankController::class, 'index']);
+    Route::post('banks/resolve', [OnboardingController::class, 'resolveBank'])->middleware('throttle:20,1');
     Route::middleware('throttle:10,1')->group(function ($router) {
         Route::post('tsp', [OnboardingController::class, 'storeTsp']);
         Route::post('institutional', [OnboardingController::class, 'storeInstitutional']);

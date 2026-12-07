@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Tests\Concerns\BuildsPlatform;
 use Tests\TestCase;
@@ -198,5 +199,25 @@ class BankDirectoryTest extends TestCase
         $investor = $this->retailInvestor();
         $this->actingAs($investor)->get(route('admin.banks.index'))->assertForbidden();
         $this->actingAs($investor)->post(route('admin.banks.store'), ['name' => 'Beta Bank', 'is_active' => true])->assertForbidden();
+    }
+
+    public function test_retail_onboarding_lists_banks_and_looks_an_account_up_only_with_a_verified_bvn(): void
+    {
+        Http::fake($this->fakeBanks() + [
+            'paystack.test/bank/resolve*' => Http::response(['status' => true, 'data' => ['account_number' => '0123456789', 'account_name' => 'JANE DOE']]),
+        ]);
+        $account = ['account_number' => '0123456789', 'bank_code' => '058'];
+
+        // No signed-in user on the onboarding form.
+        $this->getJson('/api/onboarding/banks')->assertOk()->assertJsonCount(2, 'data.banks');
+
+        $this->postJson('/api/onboarding/banks/resolve', $account)->assertJsonValidationErrors('verification');
+        $this->postJson('/api/onboarding/banks/resolve', $account + ['verification' => 'made-up'])->assertJsonValidationErrors('verification');
+        $expired = Crypt::encrypt(['record' => ['bvn' => '22222222222'], 'at' => now()->subHour()->getTimestamp()]);
+        $this->postJson('/api/onboarding/banks/resolve', $account + ['verification' => $expired])->assertJsonValidationErrors('verification');
+
+        $token = Crypt::encrypt(['record' => ['bvn' => '22222222222'], 'at' => now()->getTimestamp()]);
+        $this->postJson('/api/onboarding/banks/resolve', $account + ['verification' => $token])
+            ->assertOk()->assertJsonPath('data.account_name', 'JANE DOE');
     }
 }
