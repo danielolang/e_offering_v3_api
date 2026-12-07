@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\BvnVerifier;
 use App\Services\CacRegistry;
 use App\Services\OnboardingService;
+use App\Services\Paystack;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -122,7 +123,18 @@ class OnboardingController extends Controller
     {
         $request->validate(['consent' => ['accepted']], $this->messages());
 
+        $email = ['email', 'max:191', Rule::unique('users', 'email')];
+        $taken = ['email.unique' => 'This email address already has an account.'];
+
         if ($verifier->usesConsentRedirect()) {
+            // Asked before leaving for iGree so an email already in use is caught early. The form
+            // keeps what was typed; the names are replaced by the ones on the BVN record.
+            $request->validate([
+                'first_name' => ['required', 'string', 'max:100'],
+                'last_name' => ['required', 'string', 'max:100'],
+                'email' => array_merge(['required'], $email),
+            ], $taken);
+
             try {
                 return successResponse('Continue to BVN consent.', ['redirect' => $verifier->consentUrl(frontendUrl('/register/retail'))]);
             } catch (RuntimeException $e) {
@@ -135,7 +147,8 @@ class OnboardingController extends Controller
             'first_name' => ['required', 'string', 'max:100'],
             'last_name' => ['required', 'string', 'max:100'],
             'date_of_birth' => ['nullable', 'date', 'before:today'],
-        ]);
+            'email' => array_merge(['nullable'], $email),
+        ], $taken);
 
         try {
             $record = $verifier->manual($data['bvn'], $data['first_name'], $data['last_name'], $data['date_of_birth'] ?? null);
@@ -156,6 +169,18 @@ class OnboardingController extends Controller
         } catch (RuntimeException $e) {
             throw ValidationException::withMessages(['bvn' => $e->getMessage()]);
         }
+    }
+
+    /**
+     * Account-name lookup for the retail step 2 form. There is no signed-in user yet, so the
+     * BVN verification token is what lets a visitor use it.
+     */
+    public function resolveBank(Request $request, BankController $banks, Paystack $paystack): JsonResponse
+    {
+        $data = $request->validate(['verification' => ['required', 'string']]);
+        $this->readVerification($data['verification']);
+
+        return $banks->resolve($request, $paystack);
     }
 
     /** Retail step 2: contact and settlement details. */

@@ -43,6 +43,8 @@ return [
         'api' => env('IGREE_API'),
         'client' => env('IGREE_CLIENT'),
         'secret' => env('IGREE_SECRET'),
+        // Same CA bundle convention as Paystack and the CAC search; certificate checks always stay on.
+        'ca_bundle' => env('IGREE_CA_BUNDLE', is_file(storage_path('certs/ca-bundle.pem')) ? storage_path('certs/ca-bundle.pem') : null),
     ],
 
     // Paystack bank list and account-name lookup (see App\Services\Paystack).

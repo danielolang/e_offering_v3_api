@@ -37,7 +37,7 @@ class BvnVerifier
      */
     public function fetch(string $code): array
     {
-        $response = Http::withToken($this->merchantToken())->asJson()
+        $response = $this->http()->withToken($this->merchantToken())
             ->post(rtrim((string) config('services.igree.api'), '/').'/merchant/bvn-details', ['temp_code' => $code]);
 
         if ($response->failed()) {
@@ -90,9 +90,21 @@ class BvnVerifier
         ];
     }
 
+    private function http()
+    {
+        $request = Http::asJson()->timeout(20);
+        // iGree is served with FMDQ's own certificate authority, which PHP does not know unless a
+        // bundle holding it is named; verification is never switched off.
+        if ($bundle = config('services.igree.ca_bundle')) {
+            $request = $request->withOptions(['verify' => $bundle]);
+        }
+
+        return $request;
+    }
+
     private function merchantToken(): string
     {
-        $response = Http::asJson()->post(rtrim((string) config('services.igree.api'), '/').'/merchant/token', [
+        $response = $this->http()->post(rtrim((string) config('services.igree.api'), '/').'/merchant/token', [
             'client_id' => config('services.igree.client'),
             'client_secret' => config('services.igree.secret'),
         ]);
