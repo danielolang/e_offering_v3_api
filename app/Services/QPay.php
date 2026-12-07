@@ -259,21 +259,19 @@ class QPay
 
                 $json = $response->json();
                 if (!empty($json['data']['invoice_url'])) {
-                    $pdfRes = Http::timeout(30)->get($json['data']['invoice_url']);
-                    if ($pdfRes->successful() && (str_contains((string) $pdfRes->header('Content-Type'), 'pdf') || str_starts_with($pdfRes->body(), '%PDF'))) {
-                        return response($pdfRes->body(), 200, [
-                            'Content-Type' => 'application/pdf',
-                            'Content-Disposition' => "{$disposition}; filename=\"{$filename}\"",
-                            'Cache-Control' => 'no-cache, private',
-                        ]);
+                    $pdf = $this->fetchPdfResponse((string) $json['data']['invoice_url'], $filename, $disposition);
+                    if ($pdf) {
+                        return $pdf;
                     }
-                    return redirect()->away($json['data']['invoice_url']);
                 }
             }
 
             $meta = $this->getInvoice($reference);
             if (!empty($meta['invoice_url'])) {
-                return redirect()->away($meta['invoice_url']);
+                $pdf = $this->fetchPdfResponse((string) $meta['invoice_url'], $filename, $disposition);
+                if ($pdf) {
+                    return $pdf;
+                }
             }
         } catch (\Throwable $e) {
             Log::error('QPay streamInvoicePdf failed', [
@@ -369,21 +367,19 @@ class QPay
 
                 $json = $response->json();
                 if (!empty($json['data']['receipt_url'])) {
-                    $pdfRes = Http::timeout(30)->get($json['data']['receipt_url']);
-                    if ($pdfRes->successful() && (str_contains((string) $pdfRes->header('Content-Type'), 'pdf') || str_starts_with($pdfRes->body(), '%PDF'))) {
-                        return response($pdfRes->body(), 200, [
-                            'Content-Type' => 'application/pdf',
-                            'Content-Disposition' => "{$disposition}; filename=\"{$filename}\"",
-                            'Cache-Control' => 'no-cache, private',
-                        ]);
+                    $pdf = $this->fetchPdfResponse((string) $json['data']['receipt_url'], $filename, $disposition);
+                    if ($pdf) {
+                        return $pdf;
                     }
-                    return redirect()->away($json['data']['receipt_url']);
                 }
             }
 
             $meta = $this->getReceipt($reference);
             if (!empty($meta['receipt_url'])) {
-                return redirect()->away($meta['receipt_url']);
+                $pdf = $this->fetchPdfResponse((string) $meta['receipt_url'], $filename, $disposition);
+                if ($pdf) {
+                    return $pdf;
+                }
             }
         } catch (\Throwable $e) {
             Log::error('QPay streamReceiptPdf failed', [
@@ -393,6 +389,20 @@ class QPay
         }
 
         abort(404, 'Payment receipt PDF could not be retrieved from QPay.');
+    }
+
+    private function fetchPdfResponse(string $url, string $filename, string $disposition): ?\Symfony\Component\HttpFoundation\Response
+    {
+        $pdfRes = Http::timeout(30)->get($url);
+        if ($pdfRes->successful() && (str_contains((string) $pdfRes->header('Content-Type'), 'pdf') || str_starts_with($pdfRes->body(), '%PDF'))) {
+            return response($pdfRes->body(), 200, [
+                'Content-Type' => 'application/pdf',
+                'Content-Disposition' => "{$disposition}; filename=\"{$filename}\"",
+                'Cache-Control' => 'no-cache, private',
+            ]);
+        }
+
+        return null;
     }
 
     /**
@@ -453,7 +463,7 @@ class QPay
      */
     public function isSuccessStatus(?string $status): bool
     {
-        return in_array(strtolower((string) $status), ['successful', 'success', '1', 'approved', 'ok'], true);
+        return in_array(strtolower((string) $status), ['successful', 'success', 'paid', '1', 'approved', 'ok'], true);
     }
 
     /** Reverses encrypt, decrypting a payload returned by QPay if present. */

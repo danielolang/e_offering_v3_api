@@ -83,4 +83,39 @@ class AuthOtpTest extends TestCase
     {
         $this->getJson('/api/auth/me')->assertStatus(401);
     }
+
+    public function test_first_time_user_must_accept_privacy_notice_before_continuing(): void
+    {
+        $user = $this->user();
+        $challenge = $this->challenge();
+        $this->knownCode($user);
+
+        $otpResponse = $this->postJson('/api/auth/otp', ['challenge' => $challenge, 'code' => '123456'])
+            ->assertOk()
+            ->assertJsonPath('data.user.privacyConsentRequired', true)
+            ->assertJsonPath('data.user.privacyNoticeVersion', '1.0');
+
+        $token = $otpResponse->json('data.accessToken');
+
+        $this->withHeader('Authorization', "Bearer $token")
+            ->postJson('/api/auth/privacy-consent', ['consent' => false])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('consent');
+
+        $this->withHeader('Authorization', "Bearer $token")
+            ->postJson('/api/auth/privacy-consent', ['consent' => true])
+            ->assertOk()
+            ->assertJsonPath('data.user.privacyConsentRequired', false)
+            ->assertJsonPath('data.user.privacyNoticeVersion', '1.0');
+
+        $fresh = $user->fresh();
+        $this->assertNotNull($fresh->privacy_consent_at);
+        $this->assertSame('1.0', $fresh->privacy_consent_version);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'auth.privacy_consent', 'user_id' => $user->id]);
+
+        $this->withHeader('Authorization', "Bearer $token")
+            ->getJson('/api/auth/me')
+            ->assertOk()
+            ->assertJsonPath('data.privacyConsentRequired', false);
+    }
 }

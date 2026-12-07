@@ -50,6 +50,7 @@ class User extends Authenticatable implements JWTSubject
         'status',
         'email_verified_at',
         'privacy_consent_at',
+        'privacy_consent_version',
         'last_login_at',
     ];
 
@@ -129,6 +130,12 @@ class User extends Authenticatable implements JWTSubject
     public function isActive(): bool
     {
         return $this->status === self::STATUS_ACTIVE;
+    }
+
+    public function hasPrivacyConsent(): bool
+    {
+        return $this->privacy_consent_at !== null
+            && $this->privacy_consent_version === (string) config('eoffering.privacy_notice_version');
     }
 
     /** retail | qii | non_qii for investors, null otherwise. */

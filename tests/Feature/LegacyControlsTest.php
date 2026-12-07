@@ -271,4 +271,48 @@ class LegacyControlsTest extends TestCase
 
         $this->assertSame(['Mine'], array_column($logs, 'description'));
     }
+
+    public function test_tsp_inputter_can_request_new_user_and_admin_can_approve_and_notify_both(): void
+    {
+        Notification::fake();
+        $tsp = $this->tspInstitution();
+        $inputter = $this->tspUser($tsp, User::INPUTTER);
+        $authoriser = $this->tspUser($tsp, User::AUTHORISER);
+        $admin = $this->staff(User::INPUTTER, 'admin@fmdq.test');
+
+        // TSP Authoriser cannot submit a new user request.
+        $this->bearer($authoriser)->postJson('/api/tsp/users', [
+            'name' => 'Extra Authoriser',
+            'email' => 'extra@tsp.test',
+            'phone' => '08012345678',
+            'access_level' => 'authoriser',
+        ])->assertStatus(403);
+
+        // TSP Inputter submits the request.
+        $this->bearer($inputter)->postJson('/api/tsp/users', [
+            'name' => 'Extra Authoriser',
+            'email' => 'extra@tsp.test',
+            'phone' => '08012345678',
+            'access_level' => 'authoriser',
+        ])->assertOk();
+
+        $pending = User::where('email', 'extra@tsp.test')->firstOrFail();
+        $this->assertSame(User::STATUS_PENDING, $pending->status);
+        $this->assertSame($tsp->id, $pending->institution_id);
+        Notification::assertSentTo($inputter, PlatformNotification::class);
+        Notification::assertSentTo($admin, PlatformNotification::class);
+
+        $this->bearer($inputter)->getJson('/api/tsp/users')
+            ->assertOk()
+            ->assertJsonPath('data.requests.0.status', 'pending')
+            ->assertJsonPath('data.requests.0.target_email', 'extra@tsp.test');
+
+        // FMDQ Admin sees it as reviewable and approves it.
+        $change = UserChangeRequest::where('target_email', 'extra@tsp.test')->firstOrFail();
+        $this->bearer($admin)->getJson('/api/admin/users')->assertJsonPath('data.requests.0.can_review', true);
+        $this->postJson("/api/admin/user-requests/{$change->id}/approve")->assertOk();
+
+        $this->assertSame(User::STATUS_ACTIVE, $pending->fresh()->status);
+        Notification::assertSentTo($pending, PlatformNotification::class);
+    }
 }

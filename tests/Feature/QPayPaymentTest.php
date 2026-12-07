@@ -721,4 +721,119 @@ class QPayPaymentTest extends TestCase
         $this->assertSame('application/pdf', $response->headers->get('Content-Type'));
         $this->assertSame($fakePdfContent, $response->getContent());
     }
+
+    public function test_paid_platform_fee_is_reconciled_on_relogin_after_session_timeout(): void
+    {
+        config([
+            'services.qpay.driver' => 'api',
+            'services.qpay.app_id' => '30',
+            'services.qpay.username' => 'fmrr_app_user',
+            'services.qpay.password' => 'securepassword123',
+            'services.qpay.initiate_url' => 'http://localhost/qpay/api/payment/initiate',
+            'services.qpay.base_url' => 'http://localhost/qpay/api',
+            'services.qpay.url' => 'http://localhost/qpay/api/payment/initiate',
+            'eoffering.otp.bypass' => true,
+        ]);
+
+        Http::fake([
+            'http://localhost/qpay/api/payment/initiate' => Http::response([
+                'status' => 'success',
+                'data' => [
+                    'reference' => 'PAY-TIMEOUT-01',
+                    'checkout_url' => 'http://localhost/qpay/checkout/PAY-TIMEOUT-01',
+                ],
+            ], 200),
+            'http://localhost/qpay/api/payment/verify/PAY-TIMEOUT-01' => Http::response([
+                'status' => 'success',
+                'data' => [
+                    'reference' => 'PAY-TIMEOUT-01',
+                    'status' => 'paid',
+                    'amount' => 100000,
+                ],
+            ], 200),
+        ]);
+
+        [$inputter, $invoice] = $this->tspWithInvoice();
+        $tsp = $inputter->institution;
+        $inputter->forceFill(['password' => \Illuminate\Support\Facades\Hash::make('Str0ng!Pass#21')])->save();
+
+        // Inputter starts payment, then session times out before QPay returns.
+        $this->actingAs($inputter)->post(route('tsp.registration.pay', $invoice), ['method' => 'qpay'])
+            ->assertOk();
+        $this->assertSame(PlatformFeeInvoice::UNPAID, $invoice->fresh()->status);
+
+        // User logs back in after session timeout (no callback/webhook reached the app).
+        $login = $this->postJson('/api/auth/login', [
+            'email' => $inputter->email,
+            'password' => 'Str0ng!Pass#21',
+        ])->assertOk();
+
+        $login->assertJsonPath('data.user.tspFullAccess', true);
+        $this->assertSame(PlatformFeeInvoice::PAID, $invoice->fresh()->status);
+        $this->assertTrue(app(\App\Services\PlatformFeeService::class)->hasFullAccess($tsp->fresh()));
+        $this->assertDatabaseHas('audit_logs', ['action' => 'fee.paid', 'institution_id' => $tsp->id]);
+
+        // Cannot pay the same fee a second time.
+        $this->actingAs($inputter)->postJson(route('tsp.registration.pay', $invoice), ['method' => 'qpay'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('invoice');
+    }
+
+    public function test_tsp_invoice_and_receipt_pdf_fall_back_to_local_pdf_when_qpay_pdf_fails(): void
+    {
+        config([
+            'services.qpay.driver' => 'api',
+            'services.qpay.invoice_url' => 'http://localhost/qpay/api/payment/invoice',
+            'services.qpay.receipt_url' => 'http://localhost/qpay/api/payment/receipt',
+        ]);
+
+        Http::fake([
+            'http://localhost/qpay/*' => Http::response('Fatal error', 500),
+        ]);
+
+        [$inputter, $invoice] = $this->tspWithInvoice();
+        $invoice->forceFill([
+            'status' => PlatformFeeInvoice::PAID,
+            'method' => 'qpay',
+            'gateway_reference' => 'PAY-BROKEN-PDF',
+            'paid_at' => now(),
+        ])->save();
+
+        $invRes = $this->actingAs($inputter)->get(route('tsp.registration.invoice-pdf', $invoice));
+        $invRes->assertOk();
+        $this->assertSame('application/pdf', $invRes->headers->get('Content-Type'));
+        $this->assertStringStartsWith('%PDF', $invRes->getContent());
+
+        $recRes = $this->actingAs($inputter)->get(route('tsp.registration.receipt-pdf', $invoice));
+        $recRes->assertOk();
+        $this->assertSame('application/pdf', $recRes->headers->get('Content-Type'));
+        $this->assertStringStartsWith('%PDF', $recRes->getContent());
+    }
+
+    public function test_updated_annual_platform_fee_setting_is_applied_to_new_and_unpaid_invoices(): void
+    {
+        $admin = User::factory()->create(['type' => User::TYPE_ADMIN, 'access_level' => User::INPUTTER, 'status' => User::STATUS_ACTIVE]);
+
+        // Unpaid invoice created while fee was 250,000.
+        [$inputter, $existingInvoice] = $this->tspWithInvoice();
+        $this->assertSame('250000.00', number_format((float) $existingInvoice->amount, 2, '.', ''));
+
+        // Admin updates Annual Fee to 50,000.
+        $this->actingAs($admin)->putJson(route('admin.settings.update'), [
+            'fmdq_admin_review_enabled' => false,
+            'fmdq_admin_review_security_types' => [],
+            'platform_fee_enabled' => true,
+            'platform_fee_amount' => 50000,
+        ])->assertOk();
+
+        $this->assertDatabaseHas('audit_logs', ['action' => 'settings.updated', 'user_id' => $admin->id]);
+        $this->assertSame('50000.00', number_format((float) $existingInvoice->fresh()->amount, 2, '.', ''));
+
+        // A newly onboarded TSP/RM also receives a 50,000 invoice.
+        $newTsp = $this->tspInstitution();
+        $newInputter = $this->tspUser($newTsp, User::INPUTTER);
+        $this->actingAs($newInputter)->getJson(route('tsp.registration.show'))
+            ->assertOk()
+            ->assertJsonPath('data.invoice.amount', '50000.00');
+    }
 }

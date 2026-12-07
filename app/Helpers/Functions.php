@@ -31,7 +31,15 @@ if (!function_exists('frontendUrl')) {
     /** Absolute link into the Vue app, for emails and notifications. */
     function frontendUrl(string $path = '/'): string
     {
-        return rtrim((string) config('app.frontend_url'), '/') . '/' . ltrim($path, '/');
+        $base = rtrim((string) config('app.frontend_url'), '/');
+        $host = parse_url($base, PHP_URL_HOST);
+
+        // Non-local deployments (UAT/production) must always emit https:// links in emails.
+        if ($host && ! in_array($host, ['localhost', '127.0.0.1'], true) && str_starts_with($base, 'http://')) {
+            $base = 'https://' . substr($base, 7);
+        }
+
+        return $base . '/' . ltrim($path, '/');
     }
 }
 

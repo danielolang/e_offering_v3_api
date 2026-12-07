@@ -139,6 +139,22 @@ class OnboardingApiTest extends TestCase
         $this->assertSame(2, $institution->users()->where('status', User::STATUS_PENDING)->count());
     }
 
+    public function test_institution_name_rejects_html_and_script_characters_and_accepts_normal_punctuation(): void
+    {
+        $badPayload = $this->tspPayload($this->bothLevels());
+        $badPayload['name'] = '<script>alert(1)</script>';
+
+        $this->postJson('/api/onboarding/tsp', $badPayload)
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('name')
+            ->assertJsonPath('errors.name.0', 'Institution name contains invalid characters.');
+
+        $goodPayload = $this->tspPayload($this->bothLevels());
+        $goodPayload['name'] = "Acme & Co. (Nigeria) Ltd., O'Brien - 2/RM";
+
+        $this->postJson('/api/onboarding/tsp', $goodPayload)->assertOk();
+    }
+
     public function test_admin_approval_activates_users_and_links_to_the_vue_app(): void
     {
         $institution = Institution::create(['type' => 'regulator', 'regulator_body' => 'SEC', 'name' => 'SEC', 'email' => 's@sec.test']);
@@ -150,10 +166,24 @@ class OnboardingApiTest extends TestCase
         Notification::assertSentTo($reviewer, PlatformNotification::class, function ($n) {
             return str_contains((string) $n->url, '/auth/reset-password?token=');
         });
-        // The institution's own address (not a user's) is told the outcome too.
+        // The institution's own address (not a user's) is told the outcome too, without a login link.
         Notification::assertSentOnDemand(PlatformNotification::class, function ($n, $channels, $to) {
-            return $to->routes['mail'] === 's@sec.test' && str_contains($n->title, 'approved');
+            return $to->routes['mail'] === 's@sec.test'
+                && str_contains($n->title, 'approved')
+                && $n->url === null
+                && ! array_key_exists('button', $n->options);
         });
+    }
+
+    public function test_frontend_url_uses_https_for_non_local_hosts(): void
+    {
+        config(['app.frontend_url' => 'http://101-php-01.fmdqgroup.com/eoffering']);
+
+        $this->assertSame('https://101-php-01.fmdqgroup.com/eoffering/auth/login', frontendUrl('/auth/login'));
+
+        config(['app.frontend_url' => 'http://localhost:5173']);
+
+        $this->assertSame('http://localhost:5173/auth/login', frontendUrl('/auth/login'));
     }
 
     public function test_rejected_users_are_archived_and_can_register_again(): void
@@ -324,6 +354,36 @@ class OnboardingApiTest extends TestCase
         $this->assertTrue(Hash::check('Str0ng!Pass#21', $user->fresh()->password));
     }
 
+    public function test_activation_link_stays_valid_for_24_hours_and_expires_after(): void
+    {
+        $institution = Institution::create(['type' => 'tsp', 'name' => 'Demo TSP', 'email' => 'ops@tsp.test']);
+        $user = $institution->users()->create(['type' => 'tsp', 'access_level' => 'inputter', 'name' => 'Inputter', 'email' => 'in@tsp.test', 'status' => 'pending']);
+
+        $this->bearer($this->staff())->postJson("/api/admin/onboarding/{$institution->id}/approve")->assertOk();
+
+        $url = null;
+        Notification::assertSentTo($user, PlatformNotification::class, function ($n) use (&$url) {
+            $url = $n->url;
+
+            return str_contains($n->message, '24 hours');
+        });
+        parse_str((string) parse_url((string) $url, PHP_URL_QUERY), $query);
+        $token = $query['token'] ?? '';
+
+        // Still valid after 23 hours (well past the old 1-hour expiry).
+        $this->travel(23)->hours();
+        $this->postJson('/api/auth/reset-password', [
+            'token' => $token, 'email' => 'in@tsp.test', 'password' => 'Str0ng!Pass#21', 'password_confirmation' => 'Str0ng!Pass#21',
+        ])->assertOk();
+
+        // A fresh token expires once 24 hours have passed.
+        $expiredToken = \Illuminate\Support\Facades\Password::broker()->createToken($user->fresh());
+        $this->travel(1441)->minutes();
+        $this->postJson('/api/auth/reset-password', [
+            'token' => $expiredToken, 'email' => 'in@tsp.test', 'password' => 'Str0ng!Pass#22', 'password_confirmation' => 'Str0ng!Pass#22',
+        ])->assertStatus(422)->assertJsonPath('message', 'This link is invalid or has expired. Request a new one.');
+    }
+
     public function test_forgot_password_does_not_reveal_whether_an_account_exists(): void
     {
         $this->staff('investor', ['email' => 'known@x.test']);
@@ -386,5 +446,32 @@ class OnboardingApiTest extends TestCase
         ]);
 
         $this->bearer($this->approvedTsp())->getJson("/api/tsp/registration/fee/{$invoice->id}/receipt")->assertStatus(403);
+    }
+
+    public function test_tsp_registration_rejects_script_and_sql_characters_and_accepts_valid_details(): void
+    {
+        $user = $this->approvedTsp();
+
+        $this->bearer($user)->putJson('/api/tsp/registration', [
+            'registered_name' => 'Sponsor Ltd',
+            'registered_address' => '<script>alert(1)</script>',
+            'contact_name' => '<script>alert(1)</script>',
+            'contact_role' => "'1' = 1",
+            'contact_phone' => '08012345678',
+            'bank_name' => 'Guaranty Trust Bank',
+            'bank_account_name' => 'Sponsor Ltd',
+            'bank_account_number' => '0123456789',
+        ])->assertStatus(422)->assertJsonValidationErrors(['registered_address', 'contact_name', 'contact_role']);
+
+        $this->bearer($user)->putJson('/api/tsp/registration', [
+            'registered_name' => 'Sponsor Ltd.',
+            'registered_address' => '35 Idowu Taylor Street, #4, Victoria Island (Lagos)',
+            'contact_name' => "Ada O'Brien-Obi",
+            'contact_role' => 'Head, Capital Markets & Advisory',
+            'contact_phone' => '08012345678',
+            'bank_name' => 'Guaranty Trust Bank',
+            'bank_account_name' => 'Sponsor Ltd',
+            'bank_account_number' => '0123456789',
+        ])->assertOk();
     }
 }

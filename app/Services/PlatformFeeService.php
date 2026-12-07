@@ -6,6 +6,7 @@ use App\Models\Institution;
 use App\Models\PlatformFeeInvoice;
 use App\Models\Setting;
 use App\Models\User;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
@@ -52,7 +53,49 @@ class PlatformFeeService
             return true;
         }
 
-        return $institution->fee_paid_until !== null && $institution->fee_paid_until->endOfDay()->isFuture();
+        if ($institution->fee_paid_until !== null && $institution->fee_paid_until->endOfDay()->isFuture()) {
+            return true;
+        }
+
+        // If the user's session timed out during checkout, reconcile any pending QPay reference server-side.
+        if ($this->reconcileGatewayPayment($institution)) {
+            $institution->refresh();
+
+            return $institution->fee_paid_until !== null && $institution->fee_paid_until->endOfDay()->isFuture();
+        }
+
+        return false;
+    }
+
+    /**
+     * Checks QPay's server-side verify endpoint for an open QPay invoice so a completed
+     * payment is still recorded even if the user's browser session expired during checkout.
+     */
+    public function reconcileGatewayPayment(Institution $institution, ?PlatformFeeInvoice $invoice = null): ?PlatformFeeInvoice
+    {
+        if (! $this->qpay->isApiConfigured()) {
+            return null;
+        }
+
+        $target = $invoice ?? $institution->feeInvoices()
+            ->whereIn('status', [PlatformFeeInvoice::UNPAID, PlatformFeeInvoice::REJECTED, PlatformFeeInvoice::PENDING_REVIEW])
+            ->where('method', 'qpay')
+            ->whereNotNull('gateway_reference')
+            ->latest('id')
+            ->first();
+
+        if (! $target || $target->status === PlatformFeeInvoice::PAID || empty($target->gateway_reference)) {
+            return null;
+        }
+
+        $verified = $this->qpay->verify($target->gateway_reference);
+        if (! $verified || ! $this->qpay->isSuccessStatus($verified['status'] ?? null)) {
+            return null;
+        }
+
+        $this->markAsPaid($target, $target->gateway_reference, $verified);
+
+        return $target->fresh();
     }
 
     /**
@@ -97,6 +140,15 @@ class PlatformFeeService
         $open = $institution->feeInvoices()->whereIn('status', [PlatformFeeInvoice::UNPAID, PlatformFeeInvoice::REJECTED, PlatformFeeInvoice::PENDING_REVIEW])
             ->latest('id')->first();
         if ($open) {
+            $configured = number_format((float) Setting::get('platform_fee_amount'), 2, '.', '');
+            if ($open->status === PlatformFeeInvoice::UNPAID && number_format((float) $open->amount, 2, '.', '') !== $configured) {
+                $open->forceFill([
+                    'amount' => $configured,
+                    'gateway_reference' => null,
+                    'gateway_response' => null,
+                ])->save();
+            }
+
             return $open;
         }
         if ($institution->fee_paid_until && $institution->fee_paid_until->copy()->subDays((int) config('eoffering.platform_fee.invoice_days_before_due', 30))->isFuture()) {
@@ -122,6 +174,9 @@ class PlatformFeeService
     /** QPay: returns the hosted checkout URL. */
     public function startGatewayPayment(PlatformFeeInvoice $invoice, string $gateway, User $payer, string $callbackUrl): string
     {
+        if ($this->reconcileGatewayPayment($invoice->institution, $invoice)) {
+            $invoice->refresh();
+        }
         $this->assertPayable($invoice);
         $reference = $invoice->reference.'-'.time();
 
@@ -493,5 +548,32 @@ class PlatformFeeService
             optional($invoice->institution)->name.' submitted payment '.$invoice->reference.' by '.str_replace('_', ' ', (string) $invoice->method).'.',
             frontendUrl('/admin/fees')
         );
+    }
+
+    /**
+     * Streams the QPay PDF when available, falling back to a locally generated DomPDF
+     * document if the external gateway PDF endpoint is unavailable.
+     */
+    public function renderPdf(PlatformFeeInvoice $invoice, string $kind, bool $download = false): \Symfony\Component\HttpFoundation\Response
+    {
+        if (! empty($invoice->gateway_reference)) {
+            try {
+                return $kind === 'receipt'
+                    ? $this->qpay->streamReceiptPdf($invoice->gateway_reference, $download)
+                    : $this->qpay->streamInvoicePdf($invoice->gateway_reference, $download);
+            } catch (\Throwable $e) {
+                // Fall back to local PDF rendering when QPay's PDF service is unavailable.
+            }
+        }
+
+        $invoice->loadMissing(['institution', 'reviewer:id,name']);
+        $prefix = $kind === 'receipt' ? 'receipt' : 'invoice';
+        $filename = $prefix.'-'.preg_replace('/[^A-Za-z0-9_-]/', '', (string) $invoice->reference).'.pdf';
+        $pdf = Pdf::loadView('pdfs.platform-fee', [
+            'invoice' => $invoice,
+            'kind' => $kind,
+        ]);
+
+        return $download ? $pdf->download($filename) : $pdf->stream($filename);
     }
 }

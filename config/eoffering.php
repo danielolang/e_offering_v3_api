@@ -40,6 +40,9 @@ return [
         'max_age_days' => (int) env('PASSWORD_MAX_AGE_DAYS', 30),
     ],
 
+    // Current Data Privacy Notice version; bumping this prompts users to re-consent on login.
+    'privacy_notice_version' => env('PRIVACY_NOTICE_VERSION', '1.0'),
+
     'security_types' => [
         'equities' => [
             'label' => 'Equities',

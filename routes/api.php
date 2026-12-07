@@ -13,6 +13,7 @@ use App\Http\Controllers\PublicController;
 use App\Http\Controllers\RegulatorController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\TspDashboardController;
+use App\Http\Controllers\TspUserController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DocumentController;
 use App\Http\Controllers\ManagementController;
@@ -95,6 +96,7 @@ Route::middleware(['auth:api', 'idle', 'active'])->group(function ($router) {
 
     Route::prefix('auth')->group(function ($router) {
         Route::get('me', [AuthController::class, 'me']);
+        Route::post('privacy-consent', [AuthController::class, 'acceptPrivacyConsent'])->name('auth.privacy-consent');
         Route::post('logout', [AuthController::class, 'logout']);
     });
 
@@ -165,6 +167,10 @@ Route::middleware(['auth:api', 'idle', 'active'])->group(function ($router) {
     Route::middleware(['role:tsp', 'tsp.access'])->prefix('tsp')->name('tsp.')->group(function () {
             Route::get('/', TspDashboardController::class)->name('dashboard');
             Route::get('maturities/export', [TspDashboardController::class, 'maturitiesExport'])->name('maturities.export');
+
+            Route::get('users', [TspUserController::class, 'index'])->name('users.index');
+            Route::post('users', [TspUserController::class, 'store'])->middleware('role:tsp,inputter')->name('users.store');
+            Route::post('users/{user}/status', [TspUserController::class, 'toggleStatus'])->middleware('role:tsp,inputter')->name('users.status');
 
             Route::get('offers', [OfferController::class, 'index'])->name('offers.index');
             Route::get('offers/create', [OfferController::class, 'create'])->middleware('role:tsp,inputter')->name('offers.create');

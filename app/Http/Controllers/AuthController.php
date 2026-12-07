@@ -150,6 +150,30 @@ class AuthController extends Controller
         return successResponse('Profile fetched.', $this->present($request->user()));
     }
 
+    public function acceptPrivacyConsent(Request $request, AuditLogger $audit): JsonResponse
+    {
+        $request->validate(['consent' => 'required|accepted']);
+
+        $user = $request->user();
+        $version = (string) config('eoffering.privacy_notice_version');
+        $consentedAt = now();
+
+        $user->forceFill([
+            'privacy_consent_at' => $consentedAt,
+            'privacy_consent_version' => $version,
+        ])->save();
+
+        $audit->log(
+            'auth.privacy_consent',
+            'Accepted Data Privacy Notice (v'.$version.')',
+            $user,
+            ['version' => $version, 'consented_at' => $consentedAt->toIso8601String()],
+            $user
+        );
+
+        return successResponse('Data Privacy Notice consent recorded.', ['user' => $this->present($user)]);
+    }
+
     public function logout(Request $request, AuditLogger $audit): JsonResponse
     {
         $audit->log('auth.logout', 'Signed out', $request->user(), [], $request->user());
@@ -191,6 +215,8 @@ class AuthController extends Controller
             'tspFullAccess' => $user->isTsp() && $institution ? app(PlatformFeeService::class)->hasFullAccess($institution) : false,
             'unreadNotifications' => $user->unreadNotifications()->count(),
             'idleTimeout' => EnsureNotIdle::minutes() * 60,
+            'privacyConsentRequired' => ! $user->hasPrivacyConsent(),
+            'privacyNoticeVersion' => (string) config('eoffering.privacy_notice_version'),
         ];
     }
 

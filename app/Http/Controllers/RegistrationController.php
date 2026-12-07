@@ -73,16 +73,24 @@ class RegistrationController extends Controller
             'Your registration is complete, so these details can no longer be edited. Contact FMDQ if anything needs to change.'
         );
 
+        $nameRegex = "/^(?=.*[\p{L}\p{N}])[\p{L}\p{N} .,&'’()\/-]+$/u";
+        $addressRegex = "/^(?=.*[\p{L}\p{N}])[\p{L}\p{N} .,&'’()\/#:-]+$/u";
+        $personRegex = "/^(?=.*\p{L})[\p{L} .,'’-]+$/u";
+
         $data = $request->validate([
-            'registered_name' => ['required', 'string', 'max:191'],
-            'registered_address' => ['required', 'string', 'max:255'],
-            'contact_name' => ['required', 'string', 'max:191'],
-            'contact_role' => ['required', 'string', 'max:100'],
+            'registered_name' => ['required', 'string', 'max:191', 'regex:' . $nameRegex],
+            'registered_address' => ['required', 'string', 'max:255', 'regex:' . $addressRegex],
+            'contact_name' => ['required', 'string', 'max:191', 'regex:' . $personRegex],
+            'contact_role' => ['required', 'string', 'max:100', 'regex:' . $nameRegex],
             'contact_phone' => ['required', 'string', 'max:30', 'not_regex:/[A-Za-z]/'],
             'bank_name' => ['required', 'string', 'max:100'],
             'bank_account_name' => ['required', 'string', 'max:191'],
             'bank_account_number' => ['required', 'digits:10'],
         ], [
+            'registered_name.regex' => 'Registered name contains invalid characters.',
+            'registered_address.regex' => 'Registered address contains invalid characters.',
+            'contact_name.regex' => 'Contact person name contains invalid characters.',
+            'contact_role.regex' => 'Role of contact person contains invalid characters.',
             'bank_account_number.digits' => 'The account number must be exactly 10 digits.',
             'bank_account_number.required' => 'The account number is required.',
             'contact_phone.not_regex' => 'The contact number must contain numbers alone.',
@@ -198,40 +206,28 @@ class RegistrationController extends Controller
         abort_unless($invoice->status === PlatformFeeInvoice::PAID, 404);
 
         $invoiceData = array_merge($invoice->load('institution', 'reviewer:id,name')->toArray(), [
-            'invoice_pdf_url' => $invoice->gateway_reference ? signedFileUrl('tsp.registration.invoice-pdf', $invoice) : null,
-            'receipt_pdf_url' => $invoice->gateway_reference ? signedFileUrl('tsp.registration.receipt-pdf', $invoice) : null,
+            'invoice_pdf_url' => signedFileUrl('tsp.registration.invoice-pdf', $invoice),
+            'receipt_pdf_url' => signedFileUrl('tsp.registration.receipt-pdf', $invoice),
         ]);
 
         return successResponse('Receipt fetched.', ['invoice' => $invoiceData]);
     }
 
-    /** Download or stream official payment invoice PDF from QPay. */
+    /** Download or stream official payment invoice PDF (QPay or local fallback). */
     public function downloadInvoicePdf(Request $request, PlatformFeeInvoice $invoice): Response
     {
         $this->own($request, $invoice);
 
-        $reference = $invoice->gateway_reference;
-        if (empty($reference)) {
-            abort(404, 'No QPay payment invoice is available for this invoice.');
-        }
-
-        $download = $request->boolean('download');
-        return $this->qpay->streamInvoicePdf($reference, $download);
+        return $this->fees->renderPdf($invoice, 'invoice', $request->boolean('download'));
     }
 
-    /** Download or stream official payment receipt PDF from QPay. */
+    /** Download or stream official payment receipt PDF (QPay or local fallback). */
     public function downloadReceiptPdf(Request $request, PlatformFeeInvoice $invoice): Response
     {
         $this->own($request, $invoice);
         abort_unless($invoice->status === PlatformFeeInvoice::PAID, 404, 'Receipt is only available for paid invoices.');
 
-        $reference = $invoice->gateway_reference;
-        if (empty($reference)) {
-            abort(404, 'No QPay payment receipt is available for this invoice.');
-        }
-
-        $download = $request->boolean('download');
-        return $this->qpay->streamReceiptPdf($reference, $download);
+        return $this->fees->renderPdf($invoice, 'receipt', $request->boolean('download'));
     }
 
     private function resolveViewer(Request $request): User

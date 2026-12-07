@@ -26,6 +26,8 @@ class OnboardingController extends Controller
 {
     private const BVN_TOKEN_MINUTES = 30;
     private const CONSENT_MESSAGE = 'Please review and accept the Data Privacy and Consent notice.';
+    private const INSTITUTION_NAME_REGEX = "/^(?=.*[\p{L}\p{N}])[\p{L}\p{N} .,&'’()\/-]+$/u";
+    private const INSTITUTION_NAME_MESSAGE = 'Institution name contains invalid characters.';
 
     private OnboardingService $onboarding;
 
@@ -48,7 +50,7 @@ class OnboardingController extends Controller
     {
         $data = $request->validate(array_merge([
             'consent' => ['accepted'],
-            'name' => ['required', 'string', 'max:191'],
+            'name' => ['required', 'string', 'max:191', 'regex:' . self::INSTITUTION_NAME_REGEX],
             'email' => ['required', 'email', 'max:191'],
             'phone' => ['nullable', 'string', 'max:30', 'not_regex:/[A-Za-z]/'],
             // Optional for TSPs: not every sponsor has an FMDQ registration number yet.
@@ -66,7 +68,7 @@ class OnboardingController extends Controller
         $data = $request->validate(array_merge([
             'consent' => ['accepted'],
             'category' => ['required', Rule::in(['qii', 'non_qii'])],
-            'name' => ['required', 'string', 'max:191'],
+            'name' => ['required', 'string', 'max:191', 'regex:' . self::INSTITUTION_NAME_REGEX],
             'registration_number' => ['required', 'string', 'max:60', Rule::unique('institutions', 'registration_number')->whereIn('type', ['qii', 'non_qii'])->whereNot('status', Institution::STATUS_REJECTED)],
             'email' => ['required', 'email', 'max:191'],
             'phone' => ['nullable', 'string', 'max:30', 'not_regex:/[A-Za-z]/'],
@@ -107,7 +109,7 @@ class OnboardingController extends Controller
         $data = $request->validate([
             'consent' => ['accepted'],
             'regulator_body' => ['required', Rule::in(['SEC', 'CBN'])],
-            'name' => ['required', 'string', 'max:191'],
+            'name' => ['required', 'string', 'max:191', 'regex:' . self::INSTITUTION_NAME_REGEX],
             'email' => ['required', 'email', 'max:191', Rule::unique('users', 'email')],
             'phone' => ['required', 'string', 'max:30', 'not_regex:/[A-Za-z]/'],
         ], $this->messages());
@@ -234,6 +236,7 @@ class OnboardingController extends Controller
     {
         return [
             'consent.accepted' => self::CONSENT_MESSAGE,
+            'name.regex' => self::INSTITUTION_NAME_MESSAGE,
             'users.*.email.unique' => 'This email address already has an account.',
         ];
     }

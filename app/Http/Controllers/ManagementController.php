@@ -12,6 +12,7 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Models\UserChangeRequest;
 use App\Services\AuditLogger;
+use App\Services\Notifier;
 use App\Services\OfferWorkflow;
 use App\Services\OnboardingService;
 use App\Services\PlatformFeeService;
@@ -64,12 +65,17 @@ class ManagementController extends Controller
             });
 
         $me = $request->user();
-        $requests = UserChangeRequest::with('requester:id,name', 'target:id,type,access_level,institution_id')->where('status', UserChangeRequest::PENDING)->latest('id')->get()
+        $requests = UserChangeRequest::with('requester:id,name,type,institution_id', 'requester.institution:id,name', 'target:id,type,access_level,institution_id', 'target.institution:id,name')
+            ->where('status', UserChangeRequest::PENDING)->latest('id')->get()
             ->map(function (UserChangeRequest $r) use ($me) {
+                $isTspRequest = optional($r->target)->isTsp() || optional($r->requester)->isTsp();
+                $instName = optional(optional($r->target)->institution ?: optional($r->requester)->institution)->name;
+
                 return array_merge($r->only(['id', 'action', 'target_name', 'target_email', 'note', 'created_at']), [
                     'target_role' => optional($r->target)->roleLabel(),
                     'requester' => optional($r->requester)->name,
-                    'can_review' => $me->isAuthoriser() && $r->requested_by !== $me->id,
+                    'institution' => $instName,
+                    'can_review' => $isTspRequest || ($me->isAuthoriser() && $r->requested_by !== $me->id),
                 ]);
             });
 
@@ -120,8 +126,8 @@ class ManagementController extends Controller
         return successResponse($user->name . ' was profiled as a ' . $data['regulator_body'] . ' Regulator. A login link was sent to ' . $user->email . '.');
     }
 
-    /** Applies a pending change. Only an Authoriser, and not the one who asked for it, can approve it. */
-    public function approveUserRequest(Request $request, UserChangeRequest $change, OnboardingService $onboarding, AuditLogger $audit): JsonResponse
+    /** Applies a pending change. Staff requests need a second Admin Authoriser; TSP user requests can be approved by any Admin. */
+    public function approveUserRequest(Request $request, UserChangeRequest $change, OnboardingService $onboarding, AuditLogger $audit, Notifier $notifier): JsonResponse
     {
         $this->assertReviewable($request, $change);
         $target = $change->target;
@@ -133,26 +139,48 @@ class ManagementController extends Controller
             $target->forceFill(['status' => User::STATUS_ACTIVE])->save();
         }
         if ($change->action === 'create') {
-            $onboarding->sendActivation($target, 'Your FMDQ e-Offering staff account');
+            $onboarding->sendActivation($target, 'Your FMDQ e-Offering ' . ($target->isTsp() ? 'TSP/RM' : 'staff') . ' account');
         }
 
         $this->closeRequest($change, $request->user(), 'approved');
-        $audit->log('user.change_approved', 'Approved ' . $change->action . ' for ' . $change->target_email, $target, [], $request->user());
+        $audit->log('user.change_approved', 'Approved ' . $change->action . ' for ' . $change->target_email, $target, [], $request->user(), null, $target->institution_id);
+
+        if ($target->isTsp() && $target->institution_id) {
+            $notifier->send(
+                $notifier->tspUsers($target->institution_id),
+                'User request approved',
+                'FMDQ Admin approved the request to ' . $change->action . ' ' . $change->target_name . ' (' . $change->target_email . ').',
+                frontendUrl('/tsp/users')
+            );
+        }
 
         return successResponse('Approved: ' . $change->action . ' ' . $change->target_name . '.');
     }
 
-    public function rejectUserRequest(Request $request, UserChangeRequest $change, AuditLogger $audit): JsonResponse
+    public function rejectUserRequest(Request $request, UserChangeRequest $change, AuditLogger $audit, Notifier $notifier): JsonResponse
     {
         $data = $request->validate(['comment' => ['required', 'string', 'max:1000']]);
         $this->assertReviewable($request, $change);
 
+        $target = $change->target;
+        $institutionId = optional($target)->institution_id ?: optional($change->requester)->institution_id;
+        $isTspRequest = optional($target)->isTsp() || optional($change->requester)->isTsp();
+
         $this->closeRequest($change, $request->user(), 'rejected', $data['comment']);
-        $audit->log('user.change_rejected', 'Rejected ' . $change->action . ' for ' . $change->target_email, null, ['reason' => $data['comment']], $request->user());
+        $audit->log('user.change_rejected', 'Rejected ' . $change->action . ' for ' . $change->target_email, null, ['reason' => $data['comment']], $request->user(), null, $institutionId);
 
         // An account that was never approved has nothing to keep.
-        if ($change->action === 'create' && $change->target) {
-            $change->target->delete();
+        if ($change->action === 'create' && $target) {
+            $target->delete();
+        }
+
+        if ($isTspRequest && $institutionId) {
+            $notifier->send(
+                $notifier->tspUsers($institutionId),
+                'User request rejected',
+                'FMDQ Admin rejected the request to ' . $change->action . ' ' . $change->target_name . '. Reason: ' . $data['comment'],
+                frontendUrl('/tsp/users')
+            );
         }
 
         return successResponse('Rejected: ' . $change->action . ' ' . $change->target_name . '.');
@@ -177,9 +205,12 @@ class ManagementController extends Controller
 
     private function assertReviewable(Request $request, UserChangeRequest $change): void
     {
-        abort_unless($request->user()->isAuthoriser(), 403, 'Only an Authoriser can approve or reject staff account changes.');
         abort_unless($change->status === UserChangeRequest::PENDING, 422, 'This request has already been decided.');
-        abort_if($change->requested_by === $request->user()->id, 422, 'A different admin must review this request.');
+        $isTspRequest = optional($change->target)->isTsp() || optional($change->requester)->isTsp();
+        if (! $isTspRequest) {
+            abort_unless($request->user()->isAuthoriser(), 403, 'Only an Authoriser can approve or reject staff account changes.');
+            abort_if($change->requested_by === $request->user()->id, 422, 'A different admin must review this request.');
+        }
     }
 
     private function closeRequest(UserChangeRequest $change, User $reviewer, string $status, ?string $comment = null): void
@@ -316,6 +347,16 @@ class ManagementController extends Controller
         // Switching the fee on must not lock out TSP/RMs that registered while it was off.
         if ($data['platform_fee_enabled'] && empty($before['platform_fee_enabled'])) {
             app(PlatformFeeService::class)->coverFreePeriod($request->user());
+        }
+
+        // Keep any existing unpaid invoices aligned with the newly saved annual fee amount.
+        $configured = number_format((float) $data['platform_fee_amount'], 2, '.', '');
+        if (number_format((float) ($before['platform_fee_amount'] ?? 0), 2, '.', '') !== $configured) {
+            PlatformFeeInvoice::where('status', PlatformFeeInvoice::UNPAID)->update([
+                'amount' => $configured,
+                'gateway_reference' => null,
+                'gateway_response' => null,
+            ]);
         }
 
         return successResponse($releasedTotal > 0

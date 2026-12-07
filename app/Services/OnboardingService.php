@@ -175,6 +175,7 @@ class OnboardingService
                 'status' => User::STATUS_ACTIVE,
                 'email_verified_at' => null,
                 'privacy_consent_at' => now(),
+                'privacy_consent_version' => (string) config('eoffering.privacy_notice_version'),
             ]);
 
             $dob = null;
@@ -232,8 +233,8 @@ class OnboardingService
             'Your e-Offering onboarding request was approved',
             'FMDQ approved the '.$institution->typeLabel().' onboarding request '.$institution->reference.' for '.$institution->name.'. '
                 .'Each authorised user has been emailed a link to set their password and sign in.',
-            frontendUrl('/auth/login'),
-            ['mail_only' => true, 'button' => 'Sign in', 'name' => $institution->name]
+            null,
+            ['mail_only' => true, 'name' => $institution->name]
         ));
     }
 
@@ -383,7 +384,6 @@ class OnboardingService
                 'email' => Str::lower($row['email']),
                 'phone' => $row['phone'] ?? null,
                 'status' => User::STATUS_PENDING,
-                'privacy_consent_at' => now(),
             ]);
         }
     }

@@ -95,7 +95,7 @@ return [
             'provider' => 'users',
             'table' => 'password_resets',
             // Also the lifetime of the login (set-password) link sent to new users; set per FMDQ policy.
-            'expire' => (int) env('PASSWORD_LINK_EXPIRE_MINUTES', 60),
+            'expire' => (int) env('PASSWORD_LINK_EXPIRE_MINUTES', 1440),
             'throttle' => 60,
         ],
     ],
