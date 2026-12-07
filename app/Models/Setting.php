@@ -23,6 +23,9 @@ class Setting extends Model
         'platform_fee_bank_name' => '',
         'platform_fee_account_name' => 'FMDQ Securities Exchange Limited',
         'platform_fee_account_number' => '',
+        // SEC/CBN self-registration on the public onboarding screen. When off, only an
+        // FMDQ Admin can profile a Regulator (Users page).
+        'regulator_self_registration_enabled' => true,
     ];
 
     protected $primaryKey = 'key';

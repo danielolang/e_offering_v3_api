@@ -119,6 +119,44 @@ class OnboardingService
     }
 
     /**
+     * A Regulator profiled by an FMDQ Admin: no review step, so the profile is approved and the
+     * user active straight away, and the login (set-password) link is emailed.
+     */
+    public function createRegulator(array $data, User $admin): User
+    {
+        $user = DB::transaction(function () use ($data, $admin) {
+            $body = strtoupper($data['regulator_body']);
+            $institution = Institution::create([
+                'type' => Institution::TYPE_REGULATOR,
+                'regulator_body' => $body,
+                'name' => $body === 'SEC' ? 'Securities and Exchange Commission' : 'Central Bank of Nigeria',
+                'email' => Str::lower($data['email']),
+                'phone' => $data['phone'],
+                'contact_name' => $data['name'],
+                'status' => Institution::STATUS_APPROVED,
+                'reviewed_by' => $admin->id,
+                'reviewed_at' => now(),
+            ]);
+
+            $user = $institution->users()->create([
+                'type' => User::TYPE_REGULATOR,
+                'name' => $data['name'],
+                'email' => Str::lower($data['email']),
+                'phone' => $data['phone'],
+                'status' => User::STATUS_ACTIVE,
+            ]);
+
+            $this->audit->log('regulator.profiled', 'Profiled '.$body.' Regulator '.$user->name.' ('.$user->email.')', $user, [], $admin);
+
+            return $user;
+        });
+
+        $this->sendActivation($user, 'Your FMDQ e-Offering Regulator account');
+
+        return $user;
+    }
+
+    /**
      * Retail onboarding after BVN verification. Unchanged from the existing flow: the verified
      * investor is activated straight away and receives a set-password link.
      */
@@ -293,15 +331,20 @@ class OnboardingService
         }
     }
 
-    /** Emails a password-setup link (valid 24 hours, see config/auth.php). */
+    /** Emails a password-setup link; it times out per PASSWORD_LINK_EXPIRE_MINUTES (config/auth.php). */
     public function sendActivation(User $user, string $subject): void
     {
         $token = Password::broker()->createToken($user);
         $url = frontendUrl('/auth/reset-password?token='.$token.'&email='.urlencode($user->email));
 
+        $minutes = (int) config('auth.passwords.users.expire');
+        $validFor = $minutes % 60 === 0
+            ? ($minutes / 60).' '.Str::plural('hour', $minutes / 60)
+            : $minutes.' '.Str::plural('minute', $minutes);
+
         $this->mailQuietly($user, new PlatformNotification(
             $subject,
-            'Set a password to start using the FMDQ e-Offering Platform. The link expires in 24 hours; you can request a new one from "Forgot password" on the sign-in page.',
+            'Set a password to start using the FMDQ e-Offering Platform. The link expires in '.$validFor.'; you can request a new one from "Forgot password" on the sign-in page.',
             $url,
             ['mail_only' => true, 'button' => 'Set your password']
         ));

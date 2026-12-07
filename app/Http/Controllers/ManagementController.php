@@ -94,6 +94,32 @@ class ManagementController extends Controller
         return successResponse($user->name . ' was submitted. An Authoriser must approve the account.');
     }
 
+    /**
+     * An FMDQ Admin profiles a Regulator (SEC/CBN) user directly: the profile is created on
+     * submit and the Regulator is emailed a link to set a password and sign in.
+     */
+    public function storeRegulator(Request $request, OnboardingService $onboarding): JsonResponse
+    {
+        $data = $request->validate([
+            'regulator_body' => ['required', Rule::in(['SEC', 'CBN'])],
+            'name' => ['required', 'string', 'max:191'],
+            'email' => ['required', 'email', 'max:191', Rule::unique('users', 'email')],
+            'phone' => ['required', 'string', 'max:30', 'not_regex:/[A-Za-z]/'],
+        ], [
+            'regulator_body.required' => 'Select the Regulator Institution (SEC or CBN).',
+            'regulator_body.in' => 'Select the Regulator Institution (SEC or CBN).',
+            'name.required' => 'Enter the Contact Name.',
+            'email.required' => 'Enter the Email Address.',
+            'email.unique' => 'This email address is already registered.',
+            'phone.required' => 'Enter the Phone Number.',
+            'phone.not_regex' => 'The Phone Number must not contain letters.',
+        ]);
+
+        $user = $onboarding->createRegulator($data, $request->user());
+
+        return successResponse($user->name . ' was profiled as a ' . $data['regulator_body'] . ' Regulator. A login link was sent to ' . $user->email . '.');
+    }
+
     /** Applies a pending change. Only an Authoriser, and not the one who asked for it, can approve it. */
     public function approveUserRequest(Request $request, UserChangeRequest $change, OnboardingService $onboarding, AuditLogger $audit): JsonResponse
     {
@@ -271,6 +297,7 @@ class ManagementController extends Controller
             'platform_fee_bank_name' => ['nullable', 'string', 'max:100'],
             'platform_fee_account_name' => ['nullable', 'string', 'max:191'],
             'platform_fee_account_number' => ['nullable', 'string', 'max:10', 'regex:/^[0-9]*$/'],
+            'regulator_self_registration_enabled' => ['sometimes', 'boolean'],
         ], [
             'platform_fee_account_number.regex' => 'The account number must contain numbers alone.',
             'platform_fee_account_number.max' => 'The account number may not be greater than 10 digits.',
