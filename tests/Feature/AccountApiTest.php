@@ -16,7 +16,7 @@ class AccountApiTest extends TestCase
 
     private function user(string $email = 'ada@example.com'): User
     {
-        return User::create(['type' => 'investor', 'name' => 'Ada', 'email' => $email, 'password' => Hash::make('Password@1'), 'status' => 'active']);
+        return User::create(['type' => 'investor', 'name' => 'Ada', 'email' => $email, 'password' => Hash::make('Password@1'), 'status' => 'active', 'privacy_consent_at' => now(), 'privacy_consent_version' => config('eoffering.privacy_notice_version')]);
     }
 
     private function bearer(User $user): self

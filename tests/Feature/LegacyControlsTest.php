@@ -24,7 +24,7 @@ class LegacyControlsTest extends TestCase
 
     private function member(string $type = 'investor', string $email = 'ada@example.com'): User
     {
-        return User::create(['type' => $type, 'name' => 'Ada', 'email' => $email, 'password' => Hash::make('Password@1'), 'status' => 'active', 'password_changed_at' => now()]);
+        return User::create(['type' => $type, 'name' => 'Ada', 'email' => $email, 'password' => Hash::make('Password@1'), 'status' => 'active', 'password_changed_at' => now(), 'privacy_consent_at' => now(), 'privacy_consent_version' => config('eoffering.privacy_notice_version')]);
     }
 
     private function bearer(User $user): self

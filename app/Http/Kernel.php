@@ -55,6 +55,7 @@ class Kernel extends HttpKernel
     protected $routeMiddleware = [
         'idle' => \App\Http\Middleware\EnsureNotIdle::class,
         'active' => \App\Http\Middleware\EnsureAccountActive::class,
+        'privacy' => \App\Http\Middleware\EnsurePrivacyConsent::class,
         'role' => \App\Http\Middleware\EnsureUserType::class,
         'tsp.access' => \App\Http\Middleware\EnsureTspAccess::class,
         'auth' => \App\Http\Middleware\Authenticate::class,

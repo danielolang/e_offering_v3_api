@@ -27,7 +27,7 @@ class OnboardingApiTest extends TestCase
 
     private function staff(string $type = 'admin', array $attrs = []): User
     {
-        return User::create($attrs + ['type' => $type, 'name' => 'Staff', 'email' => $type . uniqid() . '@fmdq.test', 'password' => Hash::make('x'), 'status' => 'active']);
+        return User::create($attrs + ['type' => $type, 'name' => 'Staff', 'email' => $type . uniqid() . '@fmdq.test', 'password' => Hash::make('x'), 'status' => 'active', 'privacy_consent_at' => now(), 'privacy_consent_version' => config('eoffering.privacy_notice_version')]);
     }
 
     private function bearer(User $user): self
@@ -436,7 +436,7 @@ class OnboardingApiTest extends TestCase
     {
         $institution = Institution::create(['type' => 'tsp', 'name' => 'Sponsor', 'email' => 't@s.test', 'status' => 'approved']);
 
-        return $institution->users()->create(['type' => 'tsp', 'access_level' => 'inputter', 'name' => 'In', 'email' => 'in@s.test', 'status' => 'active']);
+        return $institution->users()->create(['type' => 'tsp', 'access_level' => 'inputter', 'name' => 'In', 'email' => 'in@s.test', 'status' => 'active', 'privacy_consent_at' => now(), 'privacy_consent_version' => config('eoffering.privacy_notice_version')]);
     }
 
     public function test_fee_disabled_registration_gives_full_access(): void

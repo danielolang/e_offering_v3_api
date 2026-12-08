@@ -118,4 +118,43 @@ class AuthOtpTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.privacyConsentRequired', false);
     }
+
+    /** TC-ACT-008: no module is reachable before consent, only what the consent screen needs. */
+    public function test_no_module_opens_until_the_privacy_notice_is_accepted(): void
+    {
+        $user = $this->user();
+        $token = auth('api')->login($user);
+        $as = fn () => $this->withHeader('Authorization', "Bearer $token");
+
+        foreach (['/api/investor', '/api/investor/offers', '/api/investor/history', '/api/notifications'] as $module) {
+            $as()->getJson($module)->assertStatus(403)->assertJsonPath('data.redirect', '/auth/privacy-consent');
+        }
+        $as()->patchJson('/api/settings/profile', ['name' => 'Ada L'])->assertStatus(403);
+        $as()->getJson('/api/auth/me')->assertOk()->assertJsonPath('data.privacyConsentRequired', true);
+        $as()->get('/api/session/ping')->assertNoContent();
+
+        $as()->postJson('/api/auth/privacy-consent', ['consent' => true])->assertOk();
+
+        $as()->getJson('/api/notifications')->assertOk();
+        $as()->getJson('/api/investor')->assertOk();
+    }
+
+    public function test_a_new_notice_version_asks_for_consent_again(): void
+    {
+        $user = $this->user(['privacy_consent_at' => now()->subYear(), 'privacy_consent_version' => '1.0']);
+        $token = auth('api')->login($user);
+        config(['eoffering.privacy_notice_version' => '2.0']);
+
+        $this->withHeader('Authorization', "Bearer $token")->getJson('/api/notifications')
+            ->assertStatus(403)->assertJsonPath('data.redirect', '/auth/privacy-consent');
+        $this->withHeader('Authorization', "Bearer $token")->getJson('/api/auth/me')
+            ->assertJsonPath('data.privacyConsentRequired', true)->assertJsonPath('data.privacyNoticeVersion', '2.0');
+    }
+
+    public function test_signing_out_works_without_consent(): void
+    {
+        $token = auth('api')->login($this->user());
+
+        $this->withHeader('Authorization', "Bearer $token")->postJson('/api/auth/logout')->assertOk();
+    }
 }

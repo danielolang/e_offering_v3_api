@@ -77,7 +77,7 @@ Route::get('public/welcome', function () {
 // QPay server-to-server webhook / IPN callback
 Route::match(['get', 'post'], 'webhooks/qpay', [QPayWebhookController::class, 'handle'])->name('webhooks.qpay');
 
-Route::middleware(['auth:api', 'idle', 'active'])->group(function ($router) {
+Route::middleware(['auth:api', 'idle', 'active', 'privacy'])->group(function ($router) {
     Route::get('session/ping', function () {
         return response()->noContent();
     });
@@ -156,7 +156,7 @@ Route::middleware(['auth:api', 'idle', 'active'])->group(function ($router) {
 });
 
 // Offers, book building, allotment, regulator review, lodgement and reports.
-Route::middleware(['auth:api', 'idle', 'active'])->group(function ($router) {
+Route::middleware(['auth:api', 'idle', 'active', 'privacy'])->group(function ($router) {
     Route::middleware('role:admin')->prefix('admin')->name('admin.')->group(function () {
         Route::get('offers', [OfferReviewController::class, 'index'])->name('offers.index');
         Route::get('offers/{offer}', [OfferReviewController::class, 'show'])->name('offers.show');

@@ -27,6 +27,8 @@ class PageSmokeTest extends TestCase
         Notification::fake();
         $this->seed(DatabaseSeeder::class);
         $this->seed(DemoOfferSeeder::class);
+        // The demo accounts are signed in directly here; the consent gate has its own tests (AuthOtpTest).
+        User::query()->update(['privacy_consent_at' => now(), 'privacy_consent_version' => config('eoffering.privacy_notice_version')]);
     }
 
     private function page(User $user, string $url, string $component): void
