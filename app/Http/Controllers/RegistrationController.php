@@ -6,11 +6,13 @@ use App\Models\PlatformFeeInvoice;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Paystack;
 use App\Services\PlatformFeeService;
 use App\Services\QPay;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 
 /** The "Registration" module a TSP/RM lands on after approval (CR s3.2 steps 5-12). */
@@ -63,7 +65,7 @@ class RegistrationController extends Controller
     }
 
     /** Registered details and contact person (s3.2 step 6). */
-    public function update(Request $request, AuditLogger $audit): JsonResponse
+    public function update(Request $request, AuditLogger $audit, Paystack $paystack): JsonResponse
     {
         // Once submitted and fully active, the registration details are final.
         $current = $request->user()->institution;
@@ -96,6 +98,8 @@ class RegistrationController extends Controller
             'contact_phone.not_regex' => 'The contact number must contain numbers alone.',
         ]);
 
+        $data['bank_account_name'] = $this->confirmedAccountName($data, $paystack);
+
         $institution = $request->user()->institution;
         $first = $institution->registration_completed_at === null;
         $institution->fill($data);
@@ -110,6 +114,39 @@ class RegistrationController extends Controller
         }
 
         return successResponse('Registration saved. Pay the annual platform fee below to unlock the Transaction Sponsor modules.');
+    }
+
+    /**
+     * The default account for investor payments must carry the name the bank holds for that bank
+     * and account number: whatever name was sent, the bank's answer is the one saved. A typed
+     * name is kept only where no lookup is possible: account-name lookup is not set up on this
+     * server, or the bank was added by FMDQ Admin without a bank code.
+     *
+     * @param  array{bank_name: string, bank_account_number: string, bank_account_name: string}  $data
+     */
+    private function confirmedAccountName(array $data, Paystack $paystack): string
+    {
+        if (! $paystack->canResolve()) {
+            return $data['bank_account_name'];
+        }
+
+        $wanted = strtolower(trim($data['bank_name']));
+        $bank = collect($paystack->banks())->first(fn (array $b) => strtolower($b['name']) === $wanted);
+        if (! $bank) {
+            throw ValidationException::withMessages(['bank_name' => 'Select the bank from the list.']);
+        }
+        if ($bank['code'] === '') {
+            return $data['bank_account_name'];
+        }
+
+        $result = $paystack->resolve($data['bank_account_number'], $bank['code']);
+        if (! $result['ok']) {
+            throw ValidationException::withMessages(['bank_account_number' => ($result['unavailable'] ?? false)
+                ? 'The account name could not be confirmed with the bank right now. Try again shortly.'
+                : $result['message']]);
+        }
+
+        return (string) $result['account_name'];
     }
 
     /** Full access was just unlocked: the app opens the dashboard and shows a success pop-up. */

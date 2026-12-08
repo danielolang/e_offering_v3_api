@@ -119,12 +119,15 @@ class Paystack
     /**
      * The name the bank holds for an account number.
      *
-     * @return array{ok: bool, account_name: ?string, message: ?string}
+     * "unavailable" is set when the lookup could not be made at all (no key, Paystack down),
+     * as opposed to the bank answering that the account does not exist.
+     *
+     * @return array{ok: bool, account_name: ?string, message: ?string, unavailable?: bool}
      */
     public function resolve(string $accountNumber, string $bankCode): array
     {
         if (! $this->canResolve()) {
-            return ['ok' => false, 'account_name' => null, 'message' => 'Account name lookup is not available. Enter the account name.'];
+            return ['ok' => false, 'account_name' => null, 'message' => 'Account name lookup is not available. Enter the account name.', 'unavailable' => true];
         }
 
         $key = 'paystack.resolve.'.$bankCode.'.'.$accountNumber;
@@ -138,7 +141,7 @@ class Paystack
         } catch (Throwable $e) {
             Log::warning('Paystack account lookup unavailable', ['error' => $e->getMessage()]);
 
-            return ['ok' => false, 'account_name' => null, 'message' => 'The account name could not be checked right now. Enter the account name.'];
+            return ['ok' => false, 'account_name' => null, 'message' => 'The account name could not be checked right now. Enter the account name.', 'unavailable' => true];
         }
 
         $name = trim((string) $response->json('data.account_name', ''));
@@ -152,7 +155,7 @@ class Paystack
         if (in_array($response->status(), [401, 403, 429], true) || $response->serverError()) {
             Log::warning('Paystack account lookup failed', ['status' => $response->status(), 'message' => $response->json('message')]);
 
-            return ['ok' => false, 'account_name' => null, 'message' => 'The account name could not be checked right now. Enter the account name.'];
+            return ['ok' => false, 'account_name' => null, 'message' => 'The account name could not be checked right now. Enter the account name.', 'unavailable' => true];
         }
 
         return ['ok' => false, 'account_name' => null, 'message' => 'No account was found with this number at the selected bank. Check the bank and account number.'];
