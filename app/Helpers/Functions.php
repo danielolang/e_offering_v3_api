@@ -43,6 +43,45 @@ if (!function_exists('frontendUrl')) {
     }
 }
 
+if (!function_exists('frontendPath')) {
+    /**
+     * The in-app path of a frontendUrl() link: "https://host/eoffering/admin/onboarding/9?x=1"
+     * becomes "/admin/onboarding/9?x=1". The web app navigates with this inside its router, which
+     * adds the deployment base path itself; handing it the full URL is what produced
+     * "/eoffering/eoffering/...".
+     *
+     * The base path is found from the link itself, not from today's FRONTEND_URL: everything
+     * before the first top-level section of the web app is dropped. Stored links keep the base
+     * path they were created with, which differs between UAT, production and local copies of
+     * the same database, and may even have been doubled.
+     */
+    function frontendPath(?string $url): ?string
+    {
+        if ($url === null || trim($url) === '') {
+            return null;
+        }
+
+        // The web app's top-level sections (web/src/router/*Routes.ts).
+        $sections = ['admin', 'auth', 'csd', 'investor', 'notifications', 'offers', 'register', 'regulator', 'settings', 'tsp'];
+
+        $parts = parse_url($url);
+        $segments = array_values(array_filter(explode('/', $parts['path'] ?? ''), 'strlen'));
+        $start = null;
+        foreach ($segments as $i => $segment) {
+            if (in_array($segment, $sections, true)) {
+                $start = $i;
+                break;
+            }
+        }
+        // No known section: the link is to the home page under some base path.
+        $path = '/' . implode('/', $start === null ? [] : array_slice($segments, $start));
+
+        return $path
+            . (isset($parts['query']) ? '?' . $parts['query'] : '')
+            . (isset($parts['fragment']) ? '#' . $parts['fragment'] : '');
+    }
+}
+
 if (!function_exists('signedFileUrl')) {
     /** A link to a private file that works without a bearer token and expires after an hour. */
     function signedFileUrl(string $route, $params): string

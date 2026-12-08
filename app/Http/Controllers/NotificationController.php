@@ -14,7 +14,7 @@ class NotificationController extends Controller
                 'id' => $n->id,
                 'title' => $n->data['title'] ?? 'Notification',
                 'message' => $n->data['message'] ?? '',
-                'url' => $n->data['url'] ?? null,
+                'url' => frontendPath($n->data['url'] ?? null),
                 'read_at' => optional($n->read_at)->toDateTimeString(),
                 'created_at' => $n->created_at->toDateTimeString(),
             ];
@@ -28,7 +28,7 @@ class NotificationController extends Controller
         $notification = $request->user()->notifications()->findOrFail($id);
         $notification->markAsRead();
 
-        return successResponse('Notification read.', ['url' => $notification->data['url'] ?? null]);
+        return successResponse('Notification read.', ['url' => frontendPath($notification->data['url'] ?? null)]);
     }
 
     public function readAll(Request $request): JsonResponse

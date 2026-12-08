@@ -56,7 +56,7 @@ class InvestorController extends Controller
                 return $this->bidRow($bid);
             }),
             'notifications' => $user->notifications()->latest()->limit(5)->get()->map(function ($n) {
-                return ['id' => $n->id, 'title' => $n->data['title'] ?? '', 'message' => $n->data['message'] ?? '', 'url' => $n->data['url'] ?? null, 'read_at' => $n->read_at, 'created_at' => $n->created_at->toDateTimeString()];
+                return ['id' => $n->id, 'title' => $n->data['title'] ?? '', 'message' => $n->data['message'] ?? '', 'url' => frontendPath($n->data['url'] ?? null), 'read_at' => $n->read_at, 'created_at' => $n->created_at->toDateTimeString()];
             }),
         ]);
     }
