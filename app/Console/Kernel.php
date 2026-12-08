@@ -18,6 +18,8 @@ class Kernel extends ConsoleKernel
         // Annual platform fee renewals and suspensions (CR s3.2 steps 11-12).
         $schedule->command('fees:renew')->dailyAt('07:00')->withoutOverlapping();
         $schedule->command('payments:remind')->everyThirtyMinutes()->withoutOverlapping();
+        // Platform fee payments QPay confirmed while the payer's session had expired.
+        $schedule->command('fees:reconcile')->everyTenMinutes()->withoutOverlapping();
     }
 
     /**

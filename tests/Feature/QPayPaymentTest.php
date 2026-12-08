@@ -73,7 +73,12 @@ class QPayPaymentTest extends TestCase
         [, $invoice] = $this->tspWithInvoice();
         $this->post(route('tsp.registration.pay', $invoice), ['method' => 'qpay'])->assertSuccessful();
 
-        $this->post(route('tsp.registration.qpay'), ['gateway' => 'qpay', 'status' => 'successful', 'ref' => 'Q123'])->assertSuccessful();
+        // Straight to the dashboard with the pop-up: the Registration form is never the next screen.
+        $this->post(route('tsp.registration.qpay'), ['gateway' => 'qpay', 'status' => 'successful', 'ref' => 'Q123'])
+            ->assertSuccessful()
+            ->assertJsonPath('data.redirect', '/tsp')
+            ->assertJsonPath('data.popup.title', 'Payment successful')
+            ->assertJsonPath('data.popup.text', 'Your platform fee is paid and you now have full access to the Transaction Sponsor modules.');
 
         $invoice->refresh();
         $this->assertSame(PlatformFeeInvoice::PAID, $invoice->status);
@@ -102,7 +107,10 @@ class QPayPaymentTest extends TestCase
         [, $invoice] = $this->tspWithInvoice();
         $this->post(route('tsp.registration.pay', $invoice), ['method' => 'qpay'])->assertSuccessful();
 
-        $this->post(route('tsp.registration.qpay'), ['gateway' => 'qpay', 'status' => 'failed'])->assertStatus(422);
+        // Back to Registration to try again, so the return screen does not keep waiting.
+        $this->post(route('tsp.registration.qpay'), ['gateway' => 'qpay', 'status' => 'failed'])
+            ->assertStatus(422)
+            ->assertJsonPath('data.redirect', '/tsp/registration');
 
         $this->assertSame(PlatformFeeInvoice::UNPAID, $invoice->fresh()->status);
     }
@@ -209,7 +217,7 @@ class QPayPaymentTest extends TestCase
             ->get(route('webhooks.qpay', ['newStatus' => 'successful', 'newRef' => $qpayRef]));
 
         $response->assertRedirect();
-        $this->assertStringContainsString('/tsp/registration?payment=success', $response->headers->get('Location'));
+        $this->assertStringContainsString('/tsp/registration/payment-return?payment=success', $response->headers->get('Location'));
         $this->assertSame(PlatformFeeInvoice::PAID, $invoice->fresh()->status);
     }
 

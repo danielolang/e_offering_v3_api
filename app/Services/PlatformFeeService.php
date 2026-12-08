@@ -9,6 +9,7 @@ use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -58,7 +59,8 @@ class PlatformFeeService
         }
 
         // If the user's session timed out during checkout, reconcile any pending QPay reference server-side.
-        if ($this->reconcileGatewayPayment($institution)) {
+        // This runs on most requests of an unpaid TSP, so QPay is asked at most once a minute.
+        if ($this->reconcileGatewayPayment($institution, null, true)) {
             $institution->refresh();
 
             return $institution->fee_paid_until !== null && $institution->fee_paid_until->endOfDay()->isFuture();
@@ -71,7 +73,7 @@ class PlatformFeeService
      * Checks QPay's server-side verify endpoint for an open QPay invoice so a completed
      * payment is still recorded even if the user's browser session expired during checkout.
      */
-    public function reconcileGatewayPayment(Institution $institution, ?PlatformFeeInvoice $invoice = null): ?PlatformFeeInvoice
+    public function reconcileGatewayPayment(Institution $institution, ?PlatformFeeInvoice $invoice = null, bool $throttled = false): ?PlatformFeeInvoice
     {
         if (! $this->qpay->isApiConfigured()) {
             return null;
@@ -88,6 +90,10 @@ class PlatformFeeService
             return null;
         }
 
+        if ($throttled && ! Cache::add('qpay.reconcile.'.$target->id, true, 60)) {
+            return null;
+        }
+
         $verified = $this->qpay->verify($target->gateway_reference);
         if (! $verified || ! $this->qpay->isSuccessStatus($verified['status'] ?? null)) {
             return null;
@@ -96,6 +102,34 @@ class PlatformFeeService
         $this->markAsPaid($target, $target->gateway_reference, $verified);
 
         return $target->fresh();
+    }
+
+    /**
+     * Scheduled (fees:reconcile): asks QPay about every open QPay invoice started in the last 30
+     * days, so a completed payment is recorded even when the payer never returns to the platform
+     * and the webhook does not arrive. Without this it would wait for the payer's next sign-in.
+     *
+     * @return int how many payments were recorded
+     */
+    public function reconcileOpenGatewayPayments(): int
+    {
+        if (! $this->qpay->isApiConfigured()) {
+            return 0;
+        }
+
+        $recorded = 0;
+        PlatformFeeInvoice::with('institution')
+            ->where('method', 'qpay')
+            ->whereNotNull('gateway_reference')
+            ->whereIn('status', [PlatformFeeInvoice::UNPAID, PlatformFeeInvoice::REJECTED, PlatformFeeInvoice::PENDING_REVIEW])
+            ->where('updated_at', '>=', now()->subDays(30))
+            ->each(function (PlatformFeeInvoice $invoice) use (&$recorded) {
+                if ($invoice->institution && $this->reconcileGatewayPayment($invoice->institution, $invoice)) {
+                    $recorded++;
+                }
+            });
+
+        return $recorded;
     }
 
     /**
@@ -313,12 +347,17 @@ class PlatformFeeService
      */
     public function processWebhookPayment(?string $reference, ?string $status, array $payload, ?string $email = null): ?PlatformFeeInvoice
     {
-        if ($reference && $this->qpay->isApiConfigured()) {
-            $verified = $this->qpay->verify($reference);
-            if ($verified && isset($verified['status'])) {
-                $status = $verified['status'];
-                $payload = array_merge($payload, $verified);
+        // The webhook is unauthenticated, so with the QPay API available only QPay's own answer
+        // counts: the status and invoice details posted to us are never trusted, and a verified
+        // payment can only pay the invoice it was started for (see the matching below).
+        $strict = $this->qpay->isApiConfigured();
+        if ($strict) {
+            $verified = $reference ? $this->qpay->verify($reference) : null;
+            if (! $verified || ! $this->qpay->isSuccessStatus($verified['status'] ?? null)) {
+                return null;
             }
+            $status = $verified['status'];
+            $payload = array_merge($payload, $verified, ['metadata' => $verified['metadata'] ?? []]);
         }
 
         if (! $this->qpay->isSuccessStatus($status)) {
@@ -349,8 +388,21 @@ class PlatformFeeService
                 ->first();
         }
 
-        // 1. Try matching by exact gateway_reference or reference
-        if ($reference) {
+        // A verified payment pays the invoice that holds its reference, or the one QPay's own
+        // metadata names; nothing looser.
+        if ($strict) {
+            $open = [PlatformFeeInvoice::UNPAID, PlatformFeeInvoice::REJECTED, PlatformFeeInvoice::PENDING_REVIEW];
+            $invoice = $invoice ?? PlatformFeeInvoice::where('gateway_reference', $reference)->whereIn('status', $open)->first();
+            if (! $invoice) {
+                return null;
+            }
+            $this->markAsPaid($invoice, $reference, $payload);
+
+            return $invoice->fresh();
+        }
+
+        // Legacy QPay (no verify API). 1. Try matching by exact gateway_reference or reference
+        if (! $invoice && $reference) {
             $baseRef = preg_replace('/-\d+$/', '', $reference);
             $invoice = PlatformFeeInvoice::whereIn('status', [PlatformFeeInvoice::UNPAID, PlatformFeeInvoice::REJECTED, PlatformFeeInvoice::PENDING_REVIEW])
                 ->where(function ($q) use ($reference, $baseRef) {
@@ -376,22 +428,8 @@ class PlatformFeeService
             }
         }
 
-        // 3. Try matching by customer / institution email
-        if (! $invoice && $email) {
-            $invoice = PlatformFeeInvoice::whereHas('institution', function ($q) use ($email) {
-                $q->where('email', $email)->orWhereHas('users', fn ($u) => $u->where('email', $email));
-            })->whereIn('status', [PlatformFeeInvoice::UNPAID, PlatformFeeInvoice::REJECTED, PlatformFeeInvoice::PENDING_REVIEW])
-                ->latest('updated_at')
-                ->first();
-        }
-
-        // 4. Fallback to the latest unpaid/pending invoice initiated with QPay
-        if (! $invoice) {
-            $invoice = PlatformFeeInvoice::where('method', 'qpay')
-                ->whereIn('status', [PlatformFeeInvoice::UNPAID, PlatformFeeInvoice::REJECTED, PlatformFeeInvoice::PENDING_REVIEW])
-                ->latest('updated_at')
-                ->first();
-        }
+        // No looser matching (by e-mail, or "the latest QPay invoice of any institution"): an
+        // unauthenticated request could otherwise mark another institution's fee as paid.
 
         if (! $invoice) {
             return null;

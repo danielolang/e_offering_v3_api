@@ -163,7 +163,7 @@ class RegistrationController extends Controller
         $this->own($request, $invoice);
         $data = $request->validate(['method' => ['required', Rule::in(['qpay'])]]);
 
-        $url = $this->fees->startGatewayPayment($invoice, $data['method'], $request->user(), frontendUrl('/tsp/registration?gateway=qpay&invoice=' . $invoice->id));
+        $url = $this->fees->startGatewayPayment($invoice, $data['method'], $request->user(), frontendUrl('/tsp/registration/payment-return?gateway=qpay&invoice=' . $invoice->id));
 
         return successResponse('Continue to payment.', ['redirect' => $url]);
     }
@@ -188,7 +188,11 @@ class RegistrationController extends Controller
         return successResponse('Payment received. FMDQ will confirm it shortly.');
     }
 
-    /** QPay returns the browser to /tsp/registration with payment status, which posts here. */
+    /**
+     * QPay returns the browser to /tsp/registration/payment-return with the payment status, which
+     * posts here. Every answer names the next screen, so the return screen never stays on screen:
+     * the dashboard once full access is unlocked, otherwise the Registration page.
+     */
     public function qpayReturn(Request $request): JsonResponse
     {
         $status = $request->input('newStatus')
@@ -210,7 +214,7 @@ class RegistrationController extends Controller
         );
 
         if (!$invoice) {
-            return errorResponse(422, 'QPay did not confirm the payment. If you were debited, contact FMDQ with your QPay receipt.');
+            return errorResponse(422, 'QPay did not confirm the payment. If you were debited, contact FMDQ with your QPay receipt.', ['redirect' => '/tsp/registration']);
         }
 
         if ($this->fees->hasFullAccess($request->user()->institution->fresh())) {
@@ -220,6 +224,7 @@ class RegistrationController extends Controller
         return successResponse('Payment received. FMDQ will confirm it shortly.', [
             'invoice' => $invoice->reference,
             'status' => $invoice->status,
+            'redirect' => '/tsp/registration',
         ]);
     }
 

@@ -30,7 +30,9 @@ class AuditLogger
             return AuditLog::create([
                 'user_id' => optional($actor)->id,
                 'actor_name' => $actor ? $actor->name : 'System',
-                'institution_id' => optional($actor)->institution_id,
+                // A system entry (e.g. a payment confirmed by QPay's webhook or the scheduled check)
+                // belongs to the institution it concerns, so it shows in that institution's activity.
+                'institution_id' => $actor ? $actor->institution_id : ($subject->institution_id ?? null),
                 'offer_id' => $offerId,
                 'action' => $action,
                 'subject_type' => $subject ? class_basename($subject) : null,

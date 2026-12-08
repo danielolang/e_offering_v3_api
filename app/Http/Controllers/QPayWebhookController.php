@@ -82,7 +82,7 @@ class QPayWebhookController extends Controller
 
         if (! $invoice) {
             if ($isBrowser) {
-                return redirect(frontendUrl('/tsp/registration?payment=failed'));
+                return redirect(frontendUrl('/tsp/registration/payment-return?payment=failed'));
             }
 
             return response()->json([
@@ -92,7 +92,7 @@ class QPayWebhookController extends Controller
         }
 
         if ($isBrowser) {
-            return redirect(frontendUrl('/tsp/registration?payment=success&ref=' . urlencode($invoice->reference)));
+            return redirect(frontendUrl('/tsp/registration/payment-return?payment=success&ref=' . urlencode($invoice->reference)));
         }
 
         return response()->json([
