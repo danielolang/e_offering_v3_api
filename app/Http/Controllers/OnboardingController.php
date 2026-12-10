@@ -164,10 +164,16 @@ class OnboardingController extends Controller
     /** iGree redirects the browser back with a temporary code, exchanged here server-side. */
     public function retailFetch(Request $request, BvnVerifier $verifier): JsonResponse
     {
-        $data = $request->validate(['code' => ['required', 'string', 'max:255']]);
+        $data = $request->validate([
+            'code' => ['required_without:bvn_data', 'nullable', 'string', 'max:255'],
+            // Some iGree deployments return the BVN record itself (base64 JSON) instead of a code.
+            'bvn_data' => ['required_without:code', 'nullable', 'string', 'max:20000'],
+        ]);
 
         try {
-            return $this->verified($verifier->fetch($data['code']));
+            return $this->verified(
+                ! empty($data['code']) ? $verifier->fetch($data['code']) : $verifier->fromRedirect($data['bvn_data'])
+            );
         } catch (RuntimeException $e) {
             throw ValidationException::withMessages(['bvn' => $e->getMessage()]);
         }

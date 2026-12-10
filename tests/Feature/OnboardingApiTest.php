@@ -420,6 +420,21 @@ class OnboardingApiTest extends TestCase
         $this->assertStringStartsWith('https://igree.test/consent?token=abc', $redirect);
     }
 
+    public function test_bvn_record_returned_on_the_igree_redirect_opens_step_two(): void
+    {
+        $record = ['bvn' => '22212345678', 'first_name' => 'Ife', 'surname' => 'Ola', 'email' => 'ife@x.test', 'phone_number2' => '07010000000'];
+
+        $this->postJson('/api/onboarding/retail/fetch', ['bvn_data' => base64_encode(json_encode($record))])
+            ->assertOk()
+            ->assertJsonPath('data.verified.first_name', 'Ife')
+            ->assertJsonPath('data.verified.last_name', 'Ola')
+            ->assertJsonPath('data.verified.email', 'ife@x.test')
+            ->assertJsonPath('data.verified.bvn', '222*****678');
+
+        $this->postJson('/api/onboarding/retail/fetch', ['bvn_data' => 'not-base64-json'])->assertJsonValidationErrors('bvn');
+        $this->postJson('/api/onboarding/retail/fetch', [])->assertJsonValidationErrors(['code', 'bvn_data']);
+    }
+
     public function test_retail_onboarding_completes_and_never_returns_the_full_bvn(): void
     {
         $verified = $this->postJson('/api/onboarding/retail/verify', ['consent' => true, 'bvn' => '22212345678', 'first_name' => 'Ife', 'last_name' => 'Ola'])->assertOk();
