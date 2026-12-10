@@ -50,6 +50,23 @@ class BvnVerifier
     }
 
     /**
+     * The BVN record iGree puts on the return URL as base64 JSON (?bvn_data=...). It arrives
+     * through the browser, so unlike fetch() it is not confirmed server-to-server.
+     */
+    public function fromRedirect(string $encoded): array
+    {
+        // Tolerates URL-safe base64 and a "+" turned into a space by query decoding.
+        $json = base64_decode(strtr(trim($encoded), '-_ ', '+/+'), true);
+        $data = $json === false ? null : json_decode($json, true);
+
+        if (! is_array($data)) {
+            throw new RuntimeException('We could not confirm your BVN. Please try again.');
+        }
+
+        return $this->normalise($data);
+    }
+
+    /**
      * Local/test verification: accept the typed values.
      */
     public function manual(string $bvn, string $firstName, string $lastName, ?string $dob = null): array
